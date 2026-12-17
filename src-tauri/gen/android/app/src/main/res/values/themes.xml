@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.keeweb_nobi" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Seen until the lock screen is drawn. -->
+        <item name="android:windowBackground">@color/lock_screen</item>
+    </style>
+</resources>

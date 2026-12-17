@@ -25,6 +25,19 @@ function make() {
     return db;
 }
 
+describe('key kept for fingerprint unlock', () => {
+    const file = V.buf(new TextEncoder().encode('a key file'));
+    it.each([['password', V.credentials('mật khẩu')], ['both', V.credentials('mật khẩu', file)], ['key file only', V.credentials('', file)]])('opens the vault: %s', async (_, c) => {
+        const db = make();
+        db.credentials = c;
+        const data = await V.serialize(db);
+        const key = V.keyOf(c);
+        expect(key).not.toContain('mật khẩu');
+        expect((await V.load(data, await V.credentialsOf(key))).meta.name).toBe('Test');
+        await expect(V.load(data, await V.credentialsOf(V.keyOf(await cred('khác').ready)))).rejects.toThrow('wrong-key');
+    });
+});
+
 /** A vault in memory that other devices can change and that can lose its connection. */
 class Fake implements Backend {
     n = 1;
@@ -249,6 +262,23 @@ describe('session', () => {
         expect(offline.status).toBe('saved');
         expect(f.stashed).toBeNull();
         expect(titles(await V.load(V.fromB64(f.data), cred()))).toEqual(['offline', 'other']);
+    });
+
+    it('keeps a change when the app is ended in the middle of an upload', async () => {
+        const f = await start();
+        const a = await Session.open(f, 'v', cred());
+        const { write } = f;
+        const uploading = new Promise<void>((started) => {
+            f.write = () => (started(), new Promise(() => {}));
+        });
+        V.add(a.db, undefined, { Title: 'just typed' });
+        a.save();
+        await uploading;
+        f.write = write;
+        const b = await Session.open(f, 'v', cred());
+        expect(titles(b.db)).toEqual(['just typed']);
+        expect(b.status).toBe('saved');
+        expect(f.stashed).toBeNull();
     });
 
     it('does not overwrite a vault whose password changed elsewhere', async () => {
@@ -541,6 +571,16 @@ describe('the bin', () => {
         db.meta.recycleBinUuid = undefined;
         V.trash(db, V.add(db, undefined, { Title: 'a' }));
         expect(V.items(db).map((i) => [i.title, i.deleted])).toEqual([['a', true]]);
+    });
+
+    it('keeps a login that another device put there while the question was open', () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'a' });
+        V.trash(db, e, false);
+        V.trash(db, e, false);
+        expect(V.items(db).map((i) => [i.title, i.deleted])).toEqual([['a', true]]);
+        V.trash(db, e, true);
+        expect(V.items(db)).toEqual([]);
     });
 
     it('is skipped when the vault has it turned off, and that is known beforehand', () => {

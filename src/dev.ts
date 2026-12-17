@@ -25,7 +25,7 @@ export async function mockBackend() {
     let data = V.toB64(await V.serialize(db));
     let rev = 1;
     let settings = { language: 'en', theme: 'system', lockMinutes: 5, clipboardSeconds: 30, lockWithScreen: true };
-    const vault = { id: 'demo', name: 'personal.kdbx', kind: 'onedrive', place: 'OneDrive' };
+    const vault = { id: 'demo', name: 'personal.kdbx', kind: 'onedrive', place: 'OneDrive', own: false };
     const commands: Record<string, (a: any) => unknown> = {
         vaults: () => (location.hash === '#empty' ? [] : [vault]),
         vault_read: () => ({ data, rev: String(rev), offline: null, stash: null }),
@@ -36,7 +36,9 @@ export async function mockBackend() {
         },
         argon2,
         cloud_status: () => [{ provider: 'onedrive', configured: true, connected: true }, { provider: 'gdrive', configured: true, connected: false }],
+        vault_export: () => true,
         onedrive_list: () => [{ id: '1', name: 'Documents', folder: true }, { id: '2', name: 'personal.kdbx', folder: false }],
+        insets: () => ({ top: 32, right: 0, bottom: 24, left: 0 }),
         copy: (a) => (a.secret ? settings.clipboardSeconds : 0),
         settings: () => settings,
         settings_save: (a) => {

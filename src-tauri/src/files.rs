@@ -14,8 +14,18 @@ pub fn is_vault(data: &[u8]) -> bool {
     data.starts_with(&[0x03, 0xd9, 0xa2, 0x9a, 0x67, 0xfb, 0x4b, 0xb5])
 }
 
+/// Whether `data` is only the beginning of `whole`.
+pub fn is_torn(data: &[u8], whole: &[u8]) -> bool {
+    data.len() < whole.len() && whole.starts_with(data)
+}
+
 pub fn rev_of(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The code to report when a file is in the way.
+pub fn exists_as(code: &'static str) -> impl Fn(io::Error) -> String {
+    move |e| if e.kind() == io::ErrorKind::AlreadyExists { code.into() } else { e.to_string() }
 }
 
 /// Replaces `path` in one step: a crash leaves either the old file or the new one.
@@ -33,6 +43,7 @@ pub fn write_if(path: &Path, data: &[u8], rev: &str) -> io::Result<()> {
 }
 
 /// Writes a file that must not exist yet.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut tmp = tempfile::Builder::new().prefix(".nobi-").tempfile_in(dir)?;
@@ -91,6 +102,10 @@ fn surplus(old: &[PathBuf]) -> Vec<&PathBuf> {
     first.dedup_by_key(|p| day(p));
     let first = &first[first.len().saturating_sub(KEEP_DAYS)..];
     old[..old.len().saturating_sub(KEEP_BACKUPS)].iter().filter(|p| !first.contains(p)).collect()
+}
+
+pub fn newest_backup(dir: &Path) -> Option<Vec<u8>> {
+    fs::read(backups(dir).ok()?.last()?).ok()
 }
 
 fn backups(dir: &Path) -> io::Result<Vec<PathBuf>> {
@@ -154,6 +169,12 @@ mod tests {
     }
 
     #[test]
+    fn only_a_cut_off_write_counts_as_torn() {
+        assert!(is_torn(b"", b"vault") && is_torn(b"vau", b"vault"));
+        assert!(!is_torn(b"vault", b"vault") && !is_torn(b"other", b"vault 2") && !is_torn(b"vault 2", b"vault"));
+    }
+
+    #[test]
     fn many_saves_do_not_push_out_older_days() {
         const DAY: u64 = 86_400_000;
         let name = |t: u64| PathBuf::from(format!("{t:015}-aaaaaaaa.kdbx"));
@@ -177,6 +198,8 @@ mod tests {
         let left = backups(d.path()).unwrap();
         assert_eq!(left.len(), KEEP_BACKUPS + 1, "the newest, and the first of the day");
         assert_eq!(fs::read(left.last().unwrap()).unwrap(), [14]);
+        assert_eq!(newest_backup(d.path()), Some(vec![14]));
+        assert_eq!(newest_backup(&d.path().join("none")), None);
         assert_eq!(fs::read(&left[0]).unwrap(), [0]);
         assert_eq!(fs::read(&left[1]).unwrap(), [5]);
         backup(d.path(), &[14]).unwrap();

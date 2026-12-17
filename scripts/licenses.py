@@ -13,7 +13,8 @@ def add(name, folder, spdx):
 
 
 meta = json.loads(subprocess.check_output(
-    ['cargo', 'metadata', '--locked', '--format-version', '1', '--filter-platform', 'x86_64-unknown-linux-gnu'], cwd=root / 'src-tauri'))
+    ['cargo', 'metadata', '--locked', '--format-version', '1',
+     '--filter-platform', 'x86_64-unknown-linux-gnu', '--filter-platform', 'aarch64-linux-android'], cwd=root / 'src-tauri'))
 packages = {p['id']: p for p in meta['packages']}
 nodes = {n['id']: n for n in meta['resolve']['nodes']}
 todo, seen = [meta['resolve']['root']], set()

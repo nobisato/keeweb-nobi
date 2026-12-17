@@ -67,6 +67,21 @@ export async function withPassword(old: K.KdbxCredentials, password: string): Pr
     return c;
 }
 
+/** What opens a vault, without the password itself: the hashes that KeePass derives its key from. */
+export function keyOf(c: K.KdbxCredentials): string {
+    const b64 = (v?: K.ProtectedValue) => v && toB64(v.getBinary());
+    return JSON.stringify([b64(c.passwordHash) ?? null, b64(c.keyFileHash) ?? null]);
+}
+
+export async function credentialsOf(key: string): Promise<K.KdbxCredentials> {
+    const [password, keyFile] = (JSON.parse(key) as (string | null)[]).map((v) => (v === null ? undefined : K.ProtectedValue.fromBinary(fromB64(v))));
+    const c = new K.Credentials(null);
+    await c.ready;
+    c.passwordHash = password;
+    c.keyFileHash = keyFile;
+    return c;
+}
+
 /** Ten times what KeePass picks for a one-second delay on a fast computer. */
 const MAX_AES_ROUNDS = 5e8;
 
@@ -330,9 +345,12 @@ function inBin(db: Db, g: K.KdbxGroup | undefined): boolean {
     return false;
 }
 
-/** Moves to the recycle bin; deletes for good if it is already there or the vault has none. */
-export function trash(db: Db, e: Entry) {
-    if (inBin(db, e.parentGroup)) return db.move(e, null);
+/**
+ * Moves to the recycle bin; deletes for good if it is already there or the vault has none. Without `final`, a login
+ * that another device has put in the bin meanwhile stays there.
+ */
+export function trash(db: Db, e: Entry, final = true) {
+    if (inBin(db, e.parentGroup)) return final ? db.move(e, null) : undefined;
     // Other apps only make the bin when it is first needed. Without one, kdbxweb would delete for good.
     if (db.meta.recycleBinEnabled) db.createRecycleBin();
     db.remove(e);

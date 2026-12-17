@@ -1,9 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { api, type CloudStatus, type Settings } from '../api';
+import { api, type CloudStatus, type Finger, type Provider, type Settings } from '../api';
 import { codeOf, type Session } from '../core/session';
+import { keyOf } from '../core/vault';
 import { errorText, t } from '../i18n';
-import { Bar, Dialog, Icon, Switch, type IconName } from './parts';
+import { phone } from '../phone';
+import { ask, Bar, Dialog, Icon, Switch, type IconName } from './parts';
 import { NewPassword } from './unlock';
 
 const Line = (p: { n: IconName; color: string; title: string; note?: string; children?: ComponentChildren }) => (
@@ -14,24 +16,43 @@ const Line = (p: { n: IconName; color: string; title: string; note?: string; chi
     </div>
 );
 
-export function SettingsPage(p: { value: Settings; session: Session; onChange: (s: Settings) => void; toast: (m: string) => void }) {
+export function SettingsPage(p: { value: Settings; session: Session; onChange: (s: Settings) => void; toast: (m: string) => void; name: string; onCopy: () => void }) {
     const [cloud, setCloud] = useState<CloudStatus[]>([]);
     const [busy, setBusy] = useState(false);
+    const [joining, setJoining] = useState<Provider | null>(null);
     const [changing, setChanging] = useState(false);
     useEffect(() => {
         api.cloudStatus().then(setCloud, () => {});
+        loadFinger();
     }, []);
 
-    const account = async (c: CloudStatus) => {
-        setBusy(true);
-        if (!c.connected) p.toast(t('browser'));
+    const [finger, setFinger] = useState<Finger | null>(null);
+    const loadFinger = async () => phone && setFinger(await api.finger(p.session.id));
+    const useFinger = async (on: boolean) => {
         try {
-            await (c.connected ? api.disconnect(c.provider) : api.connect(c.provider));
+            await (on ? api.fingerSave(p.session.id, keyOf(p.session.db.credentials), t('fingerOn', p.name), t('cancel')) : api.fingerForget(p.session.id));
+        } catch (e) {
+            if (codeOf(e) !== 'cancelled') p.toast(errorText(codeOf(e)));
+        }
+        await loadFinger();
+    };
+
+    const account = async (c: CloudStatus, again = false) => {
+        const leave = c.connected && !again;
+        if (leave && !(await ask(t('askDisconnect', c.provider === 'onedrive' ? 'OneDrive' : 'Google Drive'), t('askDisconnectText'), t('disconnect')))) return;
+        setBusy(true);
+        if (!leave) {
+            setJoining(c.provider);
+            p.toast(t('browser'));
+        }
+        try {
+            await (leave ? api.disconnect(c.provider) : api.connect(c.provider));
             setCloud(await api.cloudStatus());
-            if (!c.connected) p.session.refresh();
+            if (!leave) p.session.refresh();
         } catch (e) {
             p.toast(errorText(codeOf(e)));
         }
+        setJoining(null);
         setBusy(false);
     };
 
@@ -56,10 +77,19 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
                             key={c.provider} n="cloud" color={c.provider === 'onedrive' ? '#0a7bdc' : '#1e8e3e'} title={c.provider === 'onedrive' ? 'OneDrive' : 'Google Drive'}
                             note={!c.configured ? t('notConfigured') : `${t(c.connected ? 'connected' : 'notConnected')}. ${t(c.provider === 'onedrive' ? 'oneDriveScope' : 'gDriveScope')}`}
                         >
-                            {c.configured && <button type="button" class="sec" disabled={busy} onClick={() => account(c)}>{t(c.connected ? 'disconnect' : 'connect')}</button>}
+                            {joining === c.provider ? (
+                                <button type="button" class="sec" onClick={() => api.cancelSignIn()}>{t('cancel')}</button>
+                            ) : c.configured && (
+                                <>
+                                    {c.connected && p.session.error === 'auth' && <button type="button" class="pri" disabled={busy} onClick={() => account(c, true)}>{t('signInAgain')}</button>}
+                                    <button type="button" class="sec" disabled={busy} onClick={() => account(c)}>{t(c.connected ? 'disconnect' : 'connect')}</button>
+                                </>
+                            )}
                         </Line>
                     ))}
-                    <Line n="file" color="#7c7c85" title={t('backupNote')} />
+                    <Line n="file" color="#7c7c85" title={t('saveCopy')} note={t('backupNote')}>
+                        <button type="button" class="sec" onClick={p.onCopy}>{t('save')}</button>
+                    </Line>
                 </div>
                 <h3>{t('security')}</h3>
                 <div class="card">
@@ -72,6 +102,11 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
                     <Line n="lock" color="#4b4ba8" title={t('lockScreen')}>
                         <Switch label={t('lockScreen')} on={p.value.lockWithScreen} onChange={(on) => p.onChange({ ...p.value, lockWithScreen: on })} />
                     </Line>
+                    {finger && finger.can !== 'no' && (
+                        <Line n="finger" color="#1e8e3e" title={t('finger')} note={t(finger.can === 'ready' ? 'fingerNote' : 'fingerNone')}>
+                            {finger.can === 'ready' && <Switch label={t('finger')} on={finger.saved} onChange={useFinger} />}
+                        </Line>
+                    )}
                     <Line n="key" color="#7c7c85" title={t('changePassword')}>
                         <button type="button" class="sec" onClick={() => setChanging(true)}>{t('change')}</button>
                     </Line>
@@ -96,6 +131,8 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
                             await p.session.changePassword(password);
                             setChanging(false);
                             p.toast(t('passwordChanged'));
+                            // What is stored opens the vault with the old password only.
+                            if (finger?.saved) await useFinger(true);
                         }}
                     />
                 </Dialog>

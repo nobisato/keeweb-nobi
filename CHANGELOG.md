@@ -1,5 +1,19 @@
 # Changes
 
+## Not released yet
+
+- Android app, with the same features as on Linux, and unlocking with a fingerprint.
+- Deleting, removing a vault from the list, disconnecting an account, restoring an earlier version and closing a form with unsaved changes now ask first.
+- New look: glass over a soft dusk, with round controls and a floating tab bar on phones.
+- In narrow windows, groups and the sync button can be reached through the new button at the top left.
+- Passwords are dots from the first moment, also on phones set to show the last typed character, and in the edit form until you ask to see them. Keyboards are asked not to learn from what is typed.
+- On Android, a copied password is cleared on time even if the app was closed meanwhile.
+- A copy of a vault can be saved from Settings. A vault file that is missing or damaged can be replaced by the latest copy on the device, and a save that was cut off is finished at the next unlock.
+- A sign-in can be cancelled, and repeated from Settings when it has expired.
+- A cloud vault opens from its copy on the device whatever is wrong with the connection, the account or the keyring.
+- Locking no longer saves a new login that nothing was typed into, and the vault locks at once when a computer wakes up after a long sleep.
+- A change is kept on the device before it is uploaded, so closing the app during an upload no longer loses it.
+
 ## 0.1.0 (beta)
 
 First version: `.kdbx` vaults on this computer, OneDrive and Google Drive; merging, offline changes and backups; groups, earlier versions, one-time codes, password generator; English and Vietnamese.

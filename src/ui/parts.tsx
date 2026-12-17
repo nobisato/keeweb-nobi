@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fold, generate, strength, type Item } from '../core/vault';
 import { t } from '../i18n';
+import { useBack } from '../phone';
 
 const eye = 'M2.5 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z';
 const paths = {
@@ -27,7 +28,9 @@ const paths = {
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
     key: 'M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M11 12l8-8M16 7l3 3',
     file: 'M6 3.500h8l4 4v13H6zM14 3.500v4h4',
-    close: 'M6 6l12 12M18 6 6 18'
+    close: 'M6 6l12 12M18 6 6 18',
+    finger: 'M6 18c.9-1.700 1.300-3.700 1.300-6a4.700 4.700 0 0 1 9.400 0c0 2.400-.2 4.400-.8 6.300M12 12c0 3.400-.6 6.200-2 8.600M4 15c.2-1 .3-1.900.3-3a7.700 7.700 0 0 1 11.500-6.700M18.300 7.600a7.700 7.700 0 0 1 1.400 4.400c0 1.500-.1 2.900-.3 4.200M13.600 20.500c.4-.8.6-1.500.8-2.300',
+    menu: 'M4 7h16M4 12h16M4 17h16'
 };
 export type IconName = keyof typeof paths;
 
@@ -125,6 +128,7 @@ export function Row({ item, current, onClick }: { item: Item; current: boolean; 
 
 export function Dialog(p: { label: string; cls?: string; onClose: () => void; children: ComponentChildren }) {
     const ref = useRef<HTMLDialogElement>(null);
+    useBack(true, p.onClose);
     useEffect(() => {
         ref.current!.showModal();
     }, []);
@@ -138,6 +142,51 @@ export function Dialog(p: { label: string; cls?: string; onClose: () => void; ch
         >
             {p.children}
         </dialog>
+    );
+}
+
+interface Question {
+    title: string;
+    text: string;
+    action: string;
+    answer: (yes: boolean) => void;
+}
+let question: Question | null = null;
+let redraw = () => {};
+
+/** Asks before something is deleted or lost. */
+export const ask = (title: string, text: string, action: string): Promise<boolean> =>
+    new Promise((resolve) => {
+        question?.answer(false);
+        question = {
+            title, text, action,
+            answer: (yes) => {
+                question = null;
+                redraw();
+                resolve(yes);
+            }
+        };
+        redraw();
+    });
+
+/** Locking counts as a no. */
+export const stopAsking = () => question?.answer(false);
+
+/** Shows what `ask` asks. Cancel comes first, so that it has the focus and Enter does no harm. */
+export function Questions() {
+    const [, draw] = useState({});
+    redraw = () => draw({});
+    const q = question;
+    if (!q) return null;
+    return (
+        <Dialog key={q.title} label={q.title} cls="ask" onClose={() => q.answer(false)}>
+            <h2>{q.title}</h2>
+            <p class="soft">{q.text}</p>
+            <div class="btns">
+                <button type="button" class="sec" onClick={() => q.answer(false)}>{t('cancel')}</button>
+                <button type="button" class="pri bad" onClick={() => q.answer(true)}>{q.action}</button>
+            </div>
+        </Dialog>
     );
 }
 

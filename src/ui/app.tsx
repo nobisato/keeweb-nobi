@@ -4,9 +4,10 @@ import logo from '../assets/logo.svg';
 import { codeOf, type Session } from '../core/session';
 import * as V from '../core/vault';
 import { errorText, setLanguage, t, time } from '../i18n';
+import { phone, useBack } from '../phone';
 import { Detail, type Draft } from './detail';
 import { GroupDialog } from './group';
-import { Bar, Generator, Icon, IconButton, QuickFind, Row, WindowButtons, type IconName } from './parts';
+import { ask, Bar, Generator, Icon, IconButton, Questions, QuickFind, Row, stopAsking, WindowButtons, type IconName } from './parts';
 import { SettingsPage } from './settings';
 import { Unlock } from './unlock';
 
@@ -20,6 +21,8 @@ export function App({ initial }: { initial: Settings }) {
     const commit = useRef<(() => void) | null>(null);
     const lastUse = useRef(Date.now());
     const last = useRef<Session | null>(null);
+    /** Locked with the button, so the lock screen does not ask for a fingerprint right away. */
+    const quiet = useRef(false);
 
     setLanguage(settings.language);
     document.documentElement.dataset.theme = settings.theme;
@@ -34,6 +37,7 @@ export function App({ initial }: { initial: Settings }) {
     const lock = () => {
         // Keeps what was being typed; the session finishes saving by itself.
         commit.current?.();
+        stopAsking();
         setOpen(null);
         // Then the open vault leaves memory, unless it holds changes that could not be kept anywhere else.
         const s = last.current;
@@ -44,14 +48,24 @@ export function App({ initial }: { initial: Settings }) {
     const lockRef = useRef(lock);
     lockRef.current = lock;
 
+    const check = () => settings.lockMinutes && Date.now() - lastUse.current > settings.lockMinutes * 60_000 && lockRef.current();
+    const checkRef = useRef(check);
+    checkRef.current = check;
+
     useEffect(() => {
         const used = () => {
+            // First, as this may be the first sign of life after the computer slept.
+            checkRef.current();
             lastUse.current = Date.now();
         };
+        const back = () => checkRef.current();
         const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
         events.forEach((e) => addEventListener(e, used, { passive: true }));
         const stop = api.onLock(() => lockRef.current());
+        // Timers stand still while the app is in the background, so a long absence is noticed on the way back.
+        document.addEventListener('visibilitychange', back);
         return () => {
+            document.removeEventListener('visibilitychange', back);
             events.forEach((e) => removeEventListener(e, used));
             stop.then((f) => f());
         };
@@ -60,9 +74,18 @@ export function App({ initial }: { initial: Settings }) {
     useEffect(() => {
         if (!open || !settings.lockMinutes) return;
         // Compares clock times, so time spent asleep counts too.
-        const timer = setInterval(() => Date.now() - lastUse.current > settings.lockMinutes * 60_000 && lockRef.current(), 5000);
+        const timer = setInterval(() => checkRef.current(), 5000);
         return () => clearInterval(timer);
     }, [open, settings.lockMinutes]);
+
+    useEffect(() => {
+        if (!phone) return;
+        const dark = matchMedia('(prefers-color-scheme: dark)');
+        const paint = () => api.bars(!open || (settings.theme === 'system' ? dark.matches : settings.theme === 'dark'));
+        paint();
+        dark.addEventListener('change', paint);
+        return () => dark.removeEventListener('change', paint);
+    }, [!open, settings.theme]);
 
     const copy = async (value: string, secret: boolean) => {
         try {
@@ -75,10 +98,11 @@ export function App({ initial }: { initial: Settings }) {
 
     return (
         <>
-            <WindowButtons />
+            {!phone && <WindowButtons />}
             {open ? (
                 <Main
-                    key={open.info.id} session={open.session} info={open.info} settings={settings} commit={commit} copy={copy} say={say} onLock={lock}
+                    key={open.info.id} session={open.session} info={open.info} settings={settings} commit={commit} copy={copy} say={say}
+                    onLock={() => { quiet.current = true; lock(); }}
                     onSettings={(s) => {
                         setSettings(s);
                         api.saveSettings(s).catch((e) => say(errorText(codeOf(e))));
@@ -86,6 +110,7 @@ export function App({ initial }: { initial: Settings }) {
                 />
             ) : (
                 <Unlock
+                    quiet={quiet.current}
                     settled={async () => {
                         const s = last.current;
                         await s?.idle();
@@ -96,13 +121,17 @@ export function App({ initial }: { initial: Settings }) {
                     onOpen={(session, info) => {
                         lastUse.current = Date.now();
                         last.current = session;
+                        quiet.current = false;
                         setOpen({ session, info });
                     }}
                 />
             )}
+            <Questions />
             {toast && (
-                <div class="toast" role="status">
-                    {toast.counts ? t('copiedFor', Math.max(0, Math.ceil((toast.until - Date.now()) / 1000))) : toast.text}
+                <div class="toast">
+                    {/* Screen readers get this once, not every second. */}
+                    <span class={toast.counts ? 'unseen' : ''} role="status">{toast.counts ? t('copied') : toast.text}</span>
+                    {toast.counts && <span aria-hidden="true">{t('copiedFor', Math.max(0, Math.ceil((toast.until - Date.now()) / 1000)))}</span>}
                 </div>
             )}
         </>
@@ -128,6 +157,8 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
     const [query, setQuery] = useState('');
     const [selected, select] = useState<string | null>(null);
     const [opened, setOpened] = useState(false);
+    /** The sidebar, where the window is too narrow to always show it. */
+    const [menu, setMenu] = useState(false);
     const [editing, setEditing] = useState(false);
     const [syncing, setSyncing] = useState(false);
     const [dialog, setDialog] = useState<'find' | 'generator' | 'newGroup' | 'editGroup' | null>(null);
@@ -164,6 +195,11 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
     const item = blank ?? all.find((i) => i.id === selected) ?? (editing && held.current?.id === selected ? held.current : null);
     held.current = item;
 
+    const dirty = useRef(false);
+    /** Does something that closes an open form, once its changes are saved or given up. */
+    const closing = async (f: () => void) => {
+        if (!dirty.current || (await ask(t('askDiscard'), t('askDiscardText'), t('discard')))) f();
+    };
     const leave = () => setEditing(false);
     const show = (id: string | null, edit = false) => {
         select(id);
@@ -173,7 +209,7 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
     };
     const add = () => {
         setDialog(null);
-        show(NEW, true);
+        if (!editing || selected !== NEW) closing(() => show(NEW, true));
     };
 
     const change = (f: () => void, done?: string) => {
@@ -214,14 +250,28 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
         return () => removeEventListener('keydown', key);
     });
 
+    const openSettings = () =>
+        closing(() => {
+            leave();
+            setMenu(false);
+            setPage('settings');
+        });
+    useBack(filter !== 'all', () => go('all'));
+    useBack(page === 'settings', () => setPage('vault'));
+    useBack(menu, () => setMenu(false));
+    useBack(opened, () => setOpened(false));
+    useBack(editing, () => closing(() => (selected === NEW ? show(null) : setEditing(false))));
+
     const count = (id: string) => all.filter((i) => inFilter(i, id)).length;
-    const go = (id: string) => {
-        leave();
-        setPage('vault');
-        setFilter(id);
-        setOpened(false);
-        if (selected === NEW) select(null);
-    };
+    const go = (id: string) =>
+        closing(() => {
+            leave();
+            setPage('vault');
+            setFilter(id);
+            setOpened(false);
+            setMenu(false);
+            if (selected === NEW) select(null);
+        });
     const tile = (id: string, n: IconName, color: string, short: string, label: string) => (
         <button type="button" style={{ '--t': color }} title={label} aria-label={`${label}, ${count(id)}`} aria-current={page === 'vault' && filter === id} onClick={() => go(id)}>
             <em style={{ '--c': color }}><Icon n={n} /></em><span>{count(id)}</span><b>{short}</b>
@@ -236,6 +286,13 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
         offline: t('stOffline'),
         failed: t(cloud ? 'stFailed' : 'stNotSaved')
     }[session.status];
+    const saveCopy = async () => {
+        try {
+            if (await api.exportVault(`${info.name.split('.kdbx')[0]}-copy.kdbx`, V.toB64(await V.serialize(db)))) say(t('copySaved'));
+        } catch (e) {
+            say(errorText(codeOf(e)));
+        }
+    };
     const sync = async () => {
         setSyncing(true);
         await session.refresh();
@@ -244,7 +301,7 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
     };
 
     return (
-        <div class="shell">
+        <div class={`shell ${menu ? 'menu-open' : ''}`}>
             <nav class="side">
                 <Bar />
                 <div class="who">
@@ -271,16 +328,17 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                     </button>
                 ))}
                 <div class="gap" />
-                <button type="button" aria-current={page === 'settings'} onClick={() => { leave(); setPage('settings'); }}><Icon n="gear" /><b>{t('settings')}</b></button>
-                <button type="button" onClick={onLock}><Icon n="lock" /><b>{t('lock')}</b><span>Ctrl L</span></button>
+                <button type="button" aria-current={page === 'settings'} onClick={openSettings}><Icon n="gear" /><b>{t('settings')}</b></button>
+                <button type="button" onClick={onLock}><Icon n="lock" /><b>{t('lock')}</b><span class="keys">Ctrl L</span></button>
             </nav>
             <main>
                 {page === 'settings' ? (
-                    <SettingsPage value={settings} session={session} onChange={onSettings} toast={say} />
+                    <SettingsPage value={settings} session={session} onChange={onSettings} toast={say} name={info.name} onCopy={saveCopy} />
                 ) : (
                     <section class={`vault ${opened ? 'opened' : ''}`}>
                         <div class="list">
                             <Bar>
+                                <IconButton n="menu" label={t('groups')} onClick={() => setMenu(true)} cls="to-side" />
                                 <div>
                                     <b>{titles[filter] ?? group?.name}</b>
                                     <small>{shown.length === 1 ? t('item1') : t('items', shown.length)}<span class={`status ${session.status}`}>{status}</span></small>
@@ -297,21 +355,22 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                                 <div class="alert" role="alert">
                                     <p>{errorText(session.error)}</p>
                                     <button type="button" class="sec" onClick={() => session.refresh()}>{t('retry')}</button>
+                                    <button type="button" class="sec" onClick={saveCopy}>{t('saveCopy')}</button>
                                 </div>
                             )}
                             <div class="rows">
-                                {shown.map((i) => <Row key={i.id} item={i} current={i.id === selected} onClick={() => show(i.id)} />)}
+                                {shown.map((i) => <Row key={i.id} item={i} current={i.id === selected} onClick={() => closing(() => show(i.id))} />)}
                                 {!shown.length && <p class="none">{t(all.length ? 'noMatch' : 'empty')}</p>}
                             </div>
                         </div>
                         <article class="detail">
                             {item ? (
                                 <Detail
-                                    key={item.id + editing} db={db} item={item} isNew={selected === NEW} editing={editing} commit={commit} copy={copy}
+                                    key={item.id + editing} db={db} item={item} isNew={selected === NEW} editing={editing} commit={commit} dirty={dirty} copy={copy}
                                     openUrl={(u) => api.openUrl(u).catch((e) => say(errorText(codeOf(e))))}
-                                    onEdit={(on) => (on || selected !== NEW ? setEditing(on) : show(null))}
+                                    onEdit={(on) => (on ? setEditing(true) : closing(() => (selected === NEW ? show(null) : setEditing(false))))}
                                     onSave={saveDraft}
-                                    onTrash={() => { const { id } = item; const final = V.isFinal(db, item); show(null); change(() => V.trash(db, V.findEntry(db, id)), final ? undefined : t('movedToBin')); }}
+                                    onTrash={() => { const { id } = item; const final = V.isFinal(db, item); show(null); change(() => V.trash(db, V.findEntry(db, id), final), final ? undefined : t('movedToBin')); }}
                                     onRestore={() => change(() => V.restore(db, V.findEntry(db, item.id)))}
                                     onRevert={(v) => change(() => V.revert(V.findEntry(db, item.id), v), t('restored'))}
                                     onBack={() => setOpened(false)}
@@ -323,14 +382,14 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
             </main>
             <nav class="nav">
                 <button type="button" aria-current={page === 'vault'} onClick={() => go(filter)}><Icon n="grid" />{t('vault')}</button>
-                <button type="button" onClick={() => setDialog('generator')}><Icon n="dice" />{t('generate')}</button>
-                <button type="button" aria-current={page === 'settings'} onClick={() => { leave(); setPage('settings'); }}><Icon n="gear" />{t('settings')}</button>
+                <button type="button" onClick={() => setDialog('generator')}><Icon n="dice" />{t('genShort')}</button>
+                <button type="button" aria-current={page === 'settings'} onClick={openSettings}><Icon n="gear" />{t('settings')}</button>
                 <button type="button" onClick={onLock}><Icon n="lock" />{t('lock')}</button>
             </nav>
             {dialog === 'find' && (
                 <QuickFind
                     items={all} onClose={() => setDialog(null)}
-                    onPick={(i) => { setDialog(null); setFilter('all'); setQuery(''); show(i.id); copy(V.field(i.entry, 'Password'), true); }}
+                    onPick={(i) => { setDialog(null); closing(() => { setFilter('all'); setQuery(''); show(i.id); }); copy(V.field(i.entry, 'Password'), true); }}
                 />
             )}
             {(dialog === 'newGroup' || (dialog === 'editGroup' && group)) && (
@@ -343,7 +402,7 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                     }}
                     onTrash={(final) => {
                         setDialog(null);
-                        go('all');
+                        setFilter('all');
                         change(() => V.trashGroup(db, filter), final ? undefined : t('movedToBin'));
                     }}
                 />

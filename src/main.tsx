@@ -4,6 +4,7 @@ import './style.css';
 import { render } from 'preact';
 import { api } from './api';
 import { fromB64, setArgon2, toB64 } from './core/vault';
+import { phone, startPhone } from './phone';
 import { App } from './ui/app';
 
 async function start() {
@@ -13,6 +14,7 @@ async function start() {
         )
     );
     if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) await (await import('./dev')).mockBackend();
+    if (phone) await startPhone();
     render(<App initial={await api.settings()} />, document.getElementById('app')!);
 }
 

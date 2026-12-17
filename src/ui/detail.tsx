@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import * as O from '../core/otp';
 import * as V from '../core/vault';
 import { date, dateTime, t, type Key } from '../i18n';
-import { Bar, Dialog, Icon, IconButton, Password, Strength, Tile } from './parts';
+import { ask, Bar, Dialog, Icon, IconButton, Password, Strength, Tile } from './parts';
 
 const KNOWN = new Set(['Title', 'UserName', 'Password', 'URL', 'Notes', 'otp', 'TOTP Seed', 'TOTP Settings']);
 
@@ -91,6 +91,8 @@ export interface DetailProps {
     onRevert: (version: V.Entry) => void;
     onRestore: () => void;
     onBack: () => void;
+    /** Whether the open form has changes that are not saved. */
+    dirty: { current: boolean };
     /** Lets the app save an open form before it locks. */
     commit: { current: (() => void) | null };
 }
@@ -103,7 +105,6 @@ function View({ db, item, copy, openUrl, onEdit, onTrash, onRevert, onRestore, o
     const notes = V.field(e, 'Notes');
     const modified = e.times.lastModTime?.getTime();
     const [otp, setOtp] = useState<O.Otp | null>(null);
-    const [sure, setSure] = useState(false);
     const [history, showHistory] = useState(false);
     const forever = V.isFinal(db, item);
     useEffect(() => setOtp(O.ofEntry(e)), [e, modified]);
@@ -181,13 +182,18 @@ function View({ db, item, copy, openUrl, onEdit, onTrash, onRevert, onRestore, o
             <div class="foot">
                 <p class="soft">{t('changed', date(e.times.lastModTime))}</p>
                 {e.history.length > 0 && <button type="button" class="link" onClick={() => showHistory(true)}>{t('versions', e.history.length)}</button>}
-                <button type="button" class="link err" onClick={() => (forever && !sure ? setSure(true) : onTrash())}>{t(!forever ? 'delete' : sure ? 'deleteSure' : 'deleteForever')}</button>
+                <button
+                    type="button" class="link err"
+                    onClick={async () => (await ask(t('askDelete', item.title || t('untitled')), t(forever ? 'askFinal' : 'askBin'), t('delete'))) && onTrash()}
+                >
+                    {t(forever ? 'deleteForever' : 'delete')}
+                </button>
             </div>
             </div></div>
             {history && (
                 <History
                     entry={e} copy={copy} onClose={() => showHistory(false)}
-                    onRevert={item.deleted ? undefined : (v) => { showHistory(false); onRevert(v); }}
+                    onRevert={item.deleted ? undefined : async (v) => { if (await ask(t('askVersion'), t('askVersionText'), t('restore'))) { showHistory(false); onRevert(v); } }}
                 />
             )}
         </div>
@@ -234,7 +240,7 @@ function History({ entry, copy, onClose, onRevert }: { entry: V.Entry; copy: Cop
 
 const FIELDS: [keyof V.Fields, Key][] = [['Title', 'name'], ['UserName', 'username'], ['Password', 'password']];
 
-function Form({ db, item, isNew, onEdit, onSave, commit }: DetailProps) {
+function Form({ db, item, isNew, onEdit, onSave, commit, dirty }: DetailProps) {
     const [start] = useState(() => ({
         values: Object.fromEntries(
             ['Title', 'UserName', 'Password', 'URL', 'Notes', 'otp'].map((f) => [f, V.field(item.entry, f)])
@@ -243,6 +249,8 @@ function Form({ db, item, isNew, onEdit, onSave, commit }: DetailProps) {
     }));
     const [draft, set] = useState(start);
     const first = useRef<HTMLInputElement>(null);
+    const [shown, show] = useState({ Password: false, otp: false });
+    const eye = (k: 'Password' | 'otp') => <IconButton n={shown[k] ? 'hide' : 'eye'} label={t(shown[k] ? 'hide' : 'show')} onClick={() => show({ ...shown, [k]: !shown[k] })} />;
     useEffect(() => first.current?.focus(), []);
     const v = draft.values;
     const change = (k: keyof V.Fields) => (e: { currentTarget: { value: string } }) =>
@@ -256,8 +264,9 @@ function Form({ db, item, isNew, onEdit, onSave, commit }: DetailProps) {
             ),
             groupId: isNew || draft.groupId !== start.groupId ? draft.groupId : undefined
         });
-    commit.current = () => submit(badOtp ? 'otp' : undefined);
-    useEffect(() => () => { commit.current = null; }, []);
+    dirty.current = JSON.stringify(draft) !== JSON.stringify(start);
+    commit.current = dirty.current ? () => submit(badOtp ? 'otp' : undefined) : null;
+    useEffect(() => () => { commit.current = null; dirty.current = false; }, []);
     const root = db.getDefaultGroup();
 
     return (
@@ -285,9 +294,10 @@ function Form({ db, item, isNew, onEdit, onSave, commit }: DetailProps) {
                     <div class="f" key={k}>
                         <div>
                             <label class="l" for={k}>{t(label)}</label>
-                            <input id={k} ref={k === 'Title' ? first : undefined} class={k === 'Password' ? 'mono' : ''} value={v[k]} onInput={change(k)} spellcheck={false} />
+                            <input id={k} type={(k === 'Password' && !shown.Password ? 'password' : 'text') as 'text'} autocomplete="off" autocapitalize={k === 'Title' ? undefined : 'none'} ref={k === 'Title' ? first : undefined} class={k === 'Password' ? 'mono' : ''} value={v[k]} onInput={change(k)} spellcheck={false} />
                             {k === 'Password' && v.Password && <Strength value={v.Password} />}
                         </div>
+                        {k === 'Password' && eye(k)}
                         {k === 'Password' && (
                             <IconButton
                                 n="dice" label={t('generate')}
@@ -298,13 +308,14 @@ function Form({ db, item, isNew, onEdit, onSave, commit }: DetailProps) {
                 ))}
             </div>
             <div class="card">
-                <div class="f"><div><label class="l" for="URL">{t('website')}</label><input id="URL" value={v.URL} onInput={change('URL')} spellcheck={false} /></div></div>
+                <div class="f"><div><label class="l" for="URL">{t('website')}</label><input id="URL" autocapitalize="none" value={v.URL} onInput={change('URL')} spellcheck={false} /></div></div>
                 <div class="f">
                     <div>
                         <label class="l" for="otp">{t('otpSecret')}</label>
-                        <input id="otp" class="mono" value={v.otp} placeholder={t('otpHint')} onInput={change('otp')} spellcheck={false} />
+                        <input id="otp" type={(shown.otp ? 'text' : 'password') as 'text'} autocomplete="off" autocapitalize="none" class="mono" value={v.otp} placeholder={t('otpHint')} onInput={change('otp')} spellcheck={false} />
                         {badOtp && <p class="err">{t('otpBad')}</p>}
                     </div>
+                    {v.otp && eye('otp')}
                 </div>
                 <div class="f">
                     <div>

@@ -3,19 +3,23 @@ mod config;
 mod files;
 mod kdf;
 mod oauth;
+#[cfg_attr(target_os = "android", path = "android.rs")]
+#[cfg_attr(not(target_os = "android"), path = "desktop.rs")]
+mod platform;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use config::{Config, Provider, Settings, Source, Vault};
+use futures_util::future::{select, Either};
 use oauth::{Access, Clients, Endpoints};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, Manager, State, WindowEvent};
 
 type Res<T> = Result<T, String>;
 
@@ -26,12 +30,14 @@ struct App {
     clients: Clients,
     http: reqwest::Client,
     access: tokio::sync::Mutex<HashMap<&'static str, Access>>,
-    clipboard: Mutex<Option<arboard::Clipboard>>,
+    clipboard: platform::Clipboard,
     /// Revision of the secret we last copied, so that we only clear our own text.
     copied: Mutex<Option<String>>,
     copy_count: AtomicU64,
     busy: AtomicBool,
     closing: AtomicBool,
+    /// Ends a sign-in that still waits for the browser.
+    cancel: tokio::sync::Notify,
 }
 
 pub(crate) fn random_hex(bytes: usize) -> String {
@@ -84,8 +90,25 @@ impl App {
         }
     }
 
+    /// Copies that only this app can reach, see `vault_set_aside`.
+    fn unsynced(&self) -> PathBuf {
+        self.data.join("unsynced")
+    }
+
+    fn info(&self, v: Vault) -> VaultInfo {
+        let own = matches!(&v.source, Source::File { path } if path.starts_with(self.unsynced()));
+        let (kind, place) = match &v.source {
+            // Android only has an opaque address here.
+            Source::File { .. } if cfg!(target_os = "android") => ("file", v.name.clone()),
+            Source::File { path } => ("file", path.display().to_string()),
+            Source::OneDrive { .. } => ("onedrive", "OneDrive".into()),
+            Source::GDrive { .. } => ("gdrive", "Google Drive".into()),
+        };
+        VaultInfo { id: v.id, name: v.name, kind, place, own }
+    }
+
     async fn set_refresh(&self, p: Provider, token: String) -> Res<()> {
-        blocking(move || oauth::store_refresh(p, &token)).await
+        blocking(move || platform::store_token(key(p), &token)).await
     }
 
     async fn api(&self, p: Provider) -> Res<cloud::Api<'_>> {
@@ -93,7 +116,7 @@ impl App {
         let token = match access.get(key(p)) {
             Some(a) if a.until > Instant::now() => a.token.clone(),
             _ => {
-                let saved = blocking(move || oauth::load_refresh(p)).await?.ok_or("auth")?;
+                let saved = blocking(move || platform::load_token(key(p))).await?.ok_or("auth")?;
                 let (a, rotated) =
                     oauth::refresh(&self.http, &Endpoints::of(p), self.clients.get(p), &saved).await?;
                 if let Some(t) = rotated {
@@ -134,60 +157,39 @@ struct VaultInfo {
     name: String,
     kind: &'static str,
     place: String,
-}
-
-impl From<Vault> for VaultInfo {
-    fn from(v: Vault) -> Self {
-        let (kind, place) = match &v.source {
-            Source::File { path } => ("file", path.display().to_string()),
-            Source::OneDrive { .. } => ("onedrive", "OneDrive".into()),
-            Source::GDrive { .. } => ("gdrive", "Google Drive".into()),
-        };
-        VaultInfo { id: v.id, name: v.name, kind, place }
-    }
+    /// The only copy is inside this app, so removing the vault deletes it.
+    own: bool,
 }
 
 #[tauri::command]
 fn vaults(app: State<App>) -> Vec<VaultInfo> {
-    app.config.lock().unwrap().vaults.iter().cloned().map(Into::into).collect()
+    app.config.lock().unwrap().vaults.iter().cloned().map(|v| app.info(v)).collect()
 }
 
-fn add_file(app: &App, path: PathBuf) -> Res<VaultInfo> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(app.edit_config(|c| c.add(name, Source::File { path }))?.into())
+fn add_file(app: &App, (name, path): (String, PathBuf)) -> Res<VaultInfo> {
+    Ok(app.info(app.edit_config(|c| c.add(name, Source::File { path }))?))
 }
 
 #[tauri::command]
 async fn vault_pick(handle: AppHandle, app: State<'_, App>) -> Res<Option<VaultInfo>> {
-    let picked = blocking(move || {
-        Ok(handle.dialog().file().add_filter("KeePass", &["kdbx"]).blocking_pick_file())
-    })
-    .await?;
-    picked.map(|p| add_file(&app, p.into_path().map_err(text)?)).transpose()
-}
-
-fn exists_as(code: &'static str) -> impl Fn(std::io::Error) -> String {
-    move |e| if e.kind() == std::io::ErrorKind::AlreadyExists { code.into() } else { text(e) }
+    blocking(move || platform::pick_vault(&handle)).await?.map(|f| add_file(&app, f)).transpose()
 }
 
 /// Asks where to put a new vault, then writes it. Never replaces a file.
 #[tauri::command]
 async fn vault_create(handle: AppHandle, app: State<'_, App>, data: String) -> Res<Option<VaultInfo>> {
     let data = vault_data(&data)?;
-    let picked = blocking(move || {
-        Ok(handle.dialog().file().add_filter("KeePass", &["kdbx"]).set_file_name("passwords.kdbx").blocking_save_file())
-    })
-    .await?;
-    let Some(p) = picked else { return Ok(None) };
-    let mut path = p.into_path().map_err(text)?;
-    if path.extension().is_none_or(|e| e != "kdbx") {
-        path.as_mut_os_string().push(".kdbx");
-    }
-    files::write_new(&path, &data).map_err(exists_as("exists"))?;
-    add_file(&app, path).map(Some)
+    blocking(move || platform::create_vault(&handle, "passwords.kdbx", &data)).await?.map(|f| add_file(&app, f)).transpose()
 }
 
-/// Removes the vault from the list. The vault file itself stays where it is.
+/// Saves a copy where the user wants it. Returns false if they changed their mind.
+#[tauri::command]
+async fn vault_export(handle: AppHandle, name: String, data: String) -> Res<bool> {
+    let data = vault_data(&data)?;
+    Ok(blocking(move || platform::create_vault(&handle, &name, &data)).await?.is_some())
+}
+
+/// Removes the vault from the list. The vault file itself stays where it is, unless only this app can reach it.
 #[tauri::command(async)]
 fn vault_forget(app: State<App>, id: String) -> Res<()> {
     let v = app.vault(&id)?;
@@ -195,9 +197,16 @@ fn vault_forget(app: State<App>, id: String) -> Res<()> {
         return Err("unsynced".into());
     }
     app.backup_cache(&v)?;
+    #[cfg(target_os = "android")]
+    platform::forget_finger(&v.id)?;
     app.edit_config(|c| c.vaults.retain(|x| x.id != id))?;
     remove(&app.cache(&v, "kdbx"));
     remove(&app.cache(&v, "rev"));
+    if let Source::File { path } = &v.source {
+        if path.starts_with(app.unsynced()) {
+            remove(path);
+        }
+    }
     Ok(())
 }
 
@@ -222,7 +231,20 @@ async fn vault_read(app: State<'_, App>, id: String) -> Res<ReadResult> {
     let (data, rev, offline) = match v.source.cloud() {
         None => {
             let Source::File { path } = &v.source else { unreachable!() };
-            let data = read_opt(path)?.ok_or("not-found")?;
+            let path = path.clone();
+            let stash = read_opt(&app.cache(&v, "stash"))?;
+            let data = blocking(move || {
+                let data = platform::read(&path)?.ok_or("not-found")?;
+                match stash {
+                    // A write that was cut off, which only documents on Android allow. Finish it.
+                    Some(s) if files::is_torn(&data, &s) => {
+                        platform::write_if(&path, &s, &files::rev_of(&data))?;
+                        Ok(s)
+                    }
+                    _ => Ok(data),
+                }
+            })
+            .await?;
             if !files::is_vault(&data) {
                 return Err("damaged".into());
             }
@@ -246,13 +268,12 @@ async fn vault_read(app: State<'_, App>, id: String) -> Res<ReadResult> {
                     store_cache(&app, &v, &data, &rev)?;
                     (data, rev, None)
                 }
-                // The cached copy still opens when there is no connection, or no usable file in the cloud any more.
-                Err(e) if ["offline", "auth", "not-found", "denied", "damaged"].contains(&e.as_str()) => {
+                // The cached copy still opens, whatever is wrong with the cloud.
+                Err(e) => {
                     let data = read_opt(&app.cache(&v, "kdbx"))?.ok_or(e.clone())?;
                     let rev = read_opt(&app.cache(&v, "rev"))?.unwrap_or_default();
                     (data, String::from_utf8_lossy(&rev).into_owned(), Some(e))
                 }
-                Err(e) => return Err(e),
             }
         }
     };
@@ -270,7 +291,10 @@ async fn vault_rev(app: State<'_, App>, id: String) -> Res<String> {
     let v = app.vault(&id)?;
     match (&v.source, v.source.cloud()) {
         (_, Some((p, item))) => Ok(app.api(p).await?.stat(item).await?.1),
-        (Source::File { path }, _) => Ok(files::rev_of(&read_opt(path)?.ok_or("not-found")?)),
+        (Source::File { path }, _) => {
+            let path = path.clone();
+            Ok(files::rev_of(&blocking(move || platform::read(&path)).await?.ok_or("not-found")?))
+        }
         _ => unreachable!(),
     }
 }
@@ -283,14 +307,18 @@ async fn vault_write(app: State<'_, App>, id: String, data: String, rev: String)
     let new_rev = match v.source.cloud() {
         None => {
             let Source::File { path } = &v.source else { unreachable!() };
-            if let Some(old) = read_opt(path)? {
-                if files::rev_of(&old) != rev {
-                    return Err("conflict".into());
+            let (path, backups) = (path.clone(), app.backups(&v));
+            blocking(move || {
+                if let Some(old) = platform::read(&path)? {
+                    if files::rev_of(&old) != rev {
+                        return Err("conflict".into());
+                    }
+                    files::backup(&backups, &old).map_err(text)?;
                 }
-                files::backup(&app.backups(&v), &old).map_err(text)?;
-            }
-            files::write_if(path, &data, &rev).map_err(exists_as("conflict"))?;
-            files::rev_of(&data)
+                platform::write_if(&path, &data, &rev)?;
+                Ok(files::rev_of(&data))
+            })
+            .await?
         }
         Some((p, item)) => {
             app.backup_cache(&v)?;
@@ -310,18 +338,22 @@ fn vault_stash(app: State<App>, id: String, data: String) -> Res<()> {
     files::write_atomic(&app.cache(&v, "stash"), &data).map_err(text)
 }
 
-/// Turns changes that can no longer be merged into a vault of their own, so that nothing is lost.
+/// Turns changes that can no longer reach their vault into a vault of their own, so that nothing is lost. Without such
+/// changes, takes the newest backup.
 #[tauri::command(async)]
-fn vault_set_aside(app: State<App>, id: String) -> Res<()> {
+fn vault_set_aside(app: State<App>, id: String) -> Res<VaultInfo> {
     let v = app.vault(&id)?;
-    let data = read_opt(&app.cache(&v, "stash"))?.ok_or("not-found")?;
-    let dir = app.data.join("unsynced");
+    let (data, label) = match read_opt(&app.cache(&v, "stash"))? {
+        Some(d) => (d, "unsynced"),
+        None => (files::newest_backup(&app.backups(&v)).ok_or("no-backup")?, "backup"),
+    };
+    let dir = app.unsynced();
     std::fs::create_dir_all(&dir).map_err(text)?;
     let path = dir.join(format!("{}.kdbx", random_hex(8)));
     files::write_atomic(&path, &data).map_err(text)?;
-    app.edit_config(|c| c.add(format!("{} (unsynced)", v.name), Source::File { path }))?;
+    let copy = app.edit_config(|c| c.add(format!("{} ({label})", v.name), Source::File { path }))?;
     remove(&app.cache(&v, "stash"));
-    Ok(())
+    Ok(app.info(copy))
 }
 
 #[derive(Serialize)]
@@ -332,16 +364,8 @@ struct KeyFile {
 
 #[tauri::command]
 async fn key_file_pick(handle: AppHandle) -> Res<Option<KeyFile>> {
-    blocking(move || {
-        let Some(p) = handle.dialog().file().blocking_pick_file() else { return Ok(None) };
-        let path = p.into_path().map_err(text)?;
-        if std::fs::metadata(&path).map_err(text)?.len() > 1024 * 1024 {
-            return Err("key-file-too-large".into());
-        }
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Some(KeyFile { name, data: STANDARD.encode(std::fs::read(&path).map_err(text)?) }))
-    })
-    .await
+    let picked = blocking(move || platform::pick_key_file(&handle)).await?;
+    Ok(picked.map(|(name, data)| KeyFile { name, data: STANDARD.encode(data) }))
 }
 
 #[tauri::command]
@@ -376,7 +400,7 @@ struct CloudStatus {
 async fn cloud_status(app: State<'_, App>) -> Res<Vec<CloudStatus>> {
     let mut out = vec![];
     for p in [Provider::OneDrive, Provider::GDrive] {
-        let connected = blocking(move || Ok(matches!(oauth::load_refresh(p), Ok(Some(_))))).await?;
+        let connected = blocking(move || Ok(matches!(platform::load_token(key(p)), Ok(Some(_))))).await?;
         out.push(CloudStatus { provider: p, configured: !app.clients.get(p).id.is_empty(), connected });
     }
     Ok(out)
@@ -385,8 +409,15 @@ async fn cloud_status(app: State<'_, App>) -> Res<Vec<CloudStatus>> {
 /// Signs in. For Google Drive, also adds the vaults chosen in its picker.
 #[tauri::command]
 async fn cloud_connect(app: State<'_, App>, provider: Provider) -> Res<Vec<VaultInfo>> {
-    let open = |u: &str| tauri_plugin_opener::open_url(u, None::<&str>).map_err(text);
-    let s = oauth::sign_in(&app.http, provider, &Endpoints::of(provider), app.clients.get(provider), open).await?;
+    // One at a time: a new one replaces one that was left behind.
+    app.cancel.notify_waiters();
+    let endpoints = Endpoints::of(provider);
+    let client = app.clients.get(provider);
+    let signed_in = oauth::sign_in(&app.http, provider, &endpoints, client, platform::open_sign_in, platform::come_back);
+    let s = match select(pin!(signed_in), pin!(app.cancel.notified())).await {
+        Either::Left((s, _)) => s?,
+        Either::Right(_) => return Err("sign-in-cancelled".into()),
+    };
     app.set_refresh(provider, s.refresh).await?;
     app.access.lock().await.insert(key(provider), s.access);
     let mut added = vec![];
@@ -395,11 +426,17 @@ async fn cloud_connect(app: State<'_, App>, provider: Provider) -> Res<Vec<Vault
         for id in s.picked {
             let (name, _) = api.stat(&id).await?;
             if name.to_lowercase().ends_with(".kdbx") {
-                added.push(app.edit_config(|c| c.add(name, Source::GDrive { item: id }))?.into());
+                added.push(app.info(app.edit_config(|c| c.add(name, Source::GDrive { item: id }))?));
             }
         }
     }
     Ok(added)
+}
+
+#[tauri::command(async)]
+fn cloud_cancel(app: State<App>) {
+    app.cancel.notify_waiters();
+    platform::sign_in_over();
 }
 
 #[tauri::command]
@@ -407,7 +444,7 @@ async fn cloud_disconnect(app: State<'_, App>, provider: Provider) -> Res<()> {
     // Held until the end, so that a running refresh cannot store a token again.
     let mut access = app.access.lock().await;
     access.remove(key(provider));
-    blocking(move || oauth::forget_refresh(provider)).await
+    blocking(move || platform::forget_token(key(provider))).await
 }
 
 #[tauri::command]
@@ -421,36 +458,23 @@ async fn onedrive_add(app: State<'_, App>, item: String) -> Res<VaultInfo> {
     if !name.to_lowercase().ends_with(".kdbx") {
         return Err("damaged".into());
     }
-    Ok(app.edit_config(|c| c.add(name, Source::OneDrive { item }))?.into())
+    Ok(app.info(app.edit_config(|c| c.add(name, Source::OneDrive { item }))?))
 }
 
 // ---- Clipboard
 
 fn clear_clipboard(app: &App) {
     let Some(ours) = app.copied.lock().unwrap().take() else { return };
-    if let Some(c) = app.clipboard.lock().unwrap().as_mut() {
-        if c.get_text().is_ok_and(|t| files::rev_of(t.as_bytes()) == ours) {
-            let _ = c.clear();
-        }
-    }
+    app.clipboard.clear(&ours);
 }
 
 /// Copies text. With `secret`, hides it from clipboard history and clears it after the set time.
-#[tauri::command]
+#[tauri::command(async)]
 fn copy(handle: AppHandle, app: State<App>, value: String, secret: bool) -> Res<u32> {
-    use arboard::SetExtLinux;
-    {
-        let mut slot = app.clipboard.lock().unwrap();
-        if slot.is_none() {
-            *slot = Some(arboard::Clipboard::new().map_err(text)?);
-        }
-        let set = slot.as_mut().unwrap().set();
-        let set = if secret { set.exclude_from_history() } else { set };
-        set.text(value.clone()).map_err(text)?;
-    }
+    let seconds = if secret { app.config.lock().unwrap().settings.clipboard_seconds } else { 0 };
+    app.clipboard.copy(&value, secret, seconds)?;
     let n = app.copy_count.fetch_add(1, Ordering::SeqCst) + 1;
-    let seconds = app.config.lock().unwrap().settings.clipboard_seconds;
-    if !secret || seconds == 0 {
+    if seconds == 0 {
         *app.copied.lock().unwrap() = None;
         return Ok(0);
     }
@@ -477,13 +501,13 @@ fn settings_save(app: State<App>, value: Settings) -> Res<()> {
     app.edit_config(|c| c.settings = value)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_url(address: String) -> Res<()> {
     let u = url::Url::parse(&address).map_err(text)?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err("bad-address".into());
     }
-    tauri_plugin_opener::open_url(u.as_str(), None::<&str>).map_err(text)
+    platform::open_url(u.as_str())
 }
 
 /// While a save runs, closing the window waits for it. If changes could not be kept anywhere (`lost`), the window
@@ -499,69 +523,13 @@ fn busy(handle: AppHandle, app: State<App>, value: bool, lost: bool) {
     }
 }
 
-/// Tells the interface to lock when the screen locks or the computer sleeps.
-async fn watch_screen(handle: AppHandle) {
-    use futures_util::{future::join_all, StreamExt};
-    const LOGIND: &str = "org.freedesktop.login1";
-    let watch = |conn: zbus::Result<zbus::Connection>, sender: Option<&'static str>, iface: &'static str, member: &'static str| {
-        let handle = handle.clone();
-        async move {
-            let mut rule = zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
-                .interface(iface)?
-                .member(member)?;
-            // Other users can send signals on the system bus too.
-            if let Some(s) = sender {
-                rule = rule.sender(s)?;
-            }
-            let mut s = zbus::MessageStream::for_match_rule(rule.build(), &conn?, None).await?;
-            while let Some(Ok(msg)) = s.next().await {
-                let on = handle.state::<App>().config.lock().unwrap().settings.lock_with_screen;
-                // "Lock" carries no value; the others say whether the lock or the sleep begins or ends.
-                if on && (member == "Lock" || msg.body().deserialize::<bool>().unwrap_or(false)) {
-                    let _ = handle.emit("lock", ());
-                }
-            }
-            zbus::Result::Ok(())
-        }
-    };
-    let (session, system) = (zbus::Connection::session().await, zbus::Connection::system().await);
-    let savers = [
-        "org.gnome.ScreenSaver",
-        "org.freedesktop.ScreenSaver",
-        "org.cinnamon.ScreenSaver",
-        "org.mate.ScreenSaver",
-        "org.xfce.ScreenSaver",
-    ];
-    let mut all: Vec<_> = savers.iter().map(|i| watch(session.clone(), None, i, "ActiveChanged")).collect();
-    all.push(watch(system.clone(), Some(LOGIND), "org.freedesktop.login1.Manager", "PrepareForSleep"));
-    all.push(watch(system, Some(LOGIND), "org.freedesktop.login1.Session", "Lock"));
-    join_all(all).await;
-}
-
-/// Keeps open vaults out of crash reports. 1 instead of 0, because 0 does not stop the kernel from handing the memory
-/// to a crash reporter such as apport. The web process inherits this.
-fn no_core_dumps() {
-    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
-    let maximum = getrlimit(Resource::Core).maximum;
-    let _ = setrlimit(Resource::Core, Rlimit { current: Some(maximum.map_or(1, |m| m.min(1))), maximum });
-}
-
+#[cfg_attr(target_os = "android", tauri::mobile_entry_point)]
 pub fn run() {
-    no_core_dumps();
     // The interface never leaves the app: a page elsewhere could carry secrets in its address.
     let stay = tauri::plugin::Builder::<tauri::Wry>::new("stay")
-        .on_navigation(|_, url| url.scheme() == "tauri" || tauri::is_dev())
+        .on_navigation(|_, url| platform::is_interface(url) || tauri::is_dev())
         .build();
-    tauri::Builder::default()
-        .plugin(stay)
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }))
-        .plugin(tauri_plugin_dialog::init())
+    platform::prepare(tauri::Builder::default().plugin(stay))
         .setup(|app| {
             let (conf, data) = (app.path().app_config_dir()?, app.path().app_local_data_dir()?);
             std::fs::create_dir_all(&conf)?;
@@ -575,20 +543,21 @@ pub fn run() {
                 clients: Clients::load(&conf.join("oauth.json")),
                 config_path,
                 data,
-                http: reqwest::Client::builder()
+                http: platform::http()
                     .user_agent("keeweb-nobi")
                     .https_only(true)
                     .connect_timeout(Duration::from_secs(10))
                     .timeout(Duration::from_secs(60))
                     .build()?,
                 access: Default::default(),
-                clipboard: Mutex::new(None),
+                clipboard: Default::default(),
                 copied: Mutex::new(None),
                 copy_count: AtomicU64::new(0),
                 busy: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
+                cancel: Default::default(),
             });
-            tauri::async_runtime::spawn(watch_screen(app.handle().clone()));
+            platform::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -601,14 +570,22 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            vaults, vault_pick, vault_create, vault_forget, vault_read, vault_rev, vault_write, vault_stash,
-            vault_set_aside, key_file_pick, argon2, cloud_status, cloud_connect, cloud_disconnect, onedrive_list, onedrive_add,
-            copy, settings, settings_save, open_url, busy
+            vaults, vault_pick, vault_create, vault_export, vault_forget, vault_read, vault_rev, vault_write, vault_stash,
+            vault_set_aside, key_file_pick, argon2, cloud_status, cloud_connect, cloud_cancel, cloud_disconnect, onedrive_list, onedrive_add,
+            copy, settings, settings_save, open_url, busy,
+            #[cfg(target_os = "android")] platform::insets,
+            #[cfg(target_os = "android")] platform::bars,
+            #[cfg(target_os = "android")] platform::leave,
+            #[cfg(target_os = "android")] platform::finger,
+            #[cfg(target_os = "android")] platform::finger_save,
+            #[cfg(target_os = "android")] platform::finger_load,
+            #[cfg(target_os = "android")] platform::finger_forget
         ])
         .build(tauri::generate_context!())
         .expect("failed to start KeeWeb Nobi")
         .run(|handle, event| {
-            if let tauri::RunEvent::Exit = event {
+            // On Android this runs on the thread that the clipboard answers on, and would wait for itself.
+            if matches!(event, tauri::RunEvent::Exit) && !cfg!(target_os = "android") {
                 clear_clipboard(&handle.state::<App>());
             }
         });

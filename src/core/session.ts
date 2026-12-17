@@ -103,6 +103,8 @@ export class Session {
         try {
             for (let i = 0; ; i++) {
                 data = await serialize(this.db);
+                // Kept first: Android ends the app at once when it is swiped away, even in the middle of an upload.
+                await this.backend.stash(this.id, toB64(data)).catch(() => {});
                 try {
                     this.rev = await this.backend.write(this.id, toB64(data), this.rev);
                     break;

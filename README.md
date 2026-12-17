@@ -53,7 +53,7 @@ npx tauri build        # .deb and .rpm in src-tauri/target/release/bundle
 npm run dev            # interface only, in a browser, with a sample vault (password: demo)
 ```
 
-Cloud sign-in needs app IDs: see [docs/cloud-setup.md](docs/cloud-setup.md) (Vietnamese). How to publish a release: [docs/release.md](docs/release.md) (Vietnamese).
+The Android app: [docs/android.md](docs/android.md) (Vietnamese). Cloud sign-in needs app IDs: see [docs/cloud-setup.md](docs/cloud-setup.md) (Vietnamese). How to publish a release: [docs/release.md](docs/release.md) (Vietnamese).
 
 Found a security problem? Please read [SECURITY.md](SECURITY.md) first. What the app does with your data is in the [privacy policy](https://nobisato.github.io/keeweb-nobi/privacy.html).
 

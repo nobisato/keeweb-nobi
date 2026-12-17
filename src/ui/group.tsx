@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import * as V from '../core/vault';
 import { t } from '../i18n';
-import { Dialog } from './parts';
+import { ask, Dialog } from './parts';
 
 interface Props {
     db: V.Db;
@@ -18,7 +18,6 @@ interface Props {
 export function GroupDialog({ db, groups, group, inside, onClose, onSave, onTrash }: Props) {
     const [name, setName] = useState(group?.name ?? '');
     const [parent, setParent] = useState(inside ?? '');
-    const [sure, setSure] = useState(false);
     const title = t(group ? 'editGroup' : 'newGroup');
     const filled = !!group && V.items(db).some((i) => group.ids.has(i.groupId));
     const final = !filled || !db.meta.recycleBinEnabled;
@@ -43,8 +42,11 @@ export function GroupDialog({ db, groups, group, inside, onClose, onSave, onTras
                 )}
                 <div class="btns">
                     {group && (
-                        <button type="button" class="link err" onClick={() => (filled && final && !sure ? setSure(true) : onTrash(final))}>
-                            {t(!filled ? 'deleteGroup' : !final ? 'binGroup' : sure ? 'deleteSure' : 'deleteGroup')}
+                        <button
+                            type="button" class="link err"
+                            onClick={async () => (await ask(t('askDelete', group.name), t(final ? 'askFinal' : 'askGroupBin'), t('delete'))) && onTrash(final)}
+                        >
+                            {t(final ? 'deleteGroup' : 'binGroup')}
                         </button>
                     )}
                     <button type="button" class="sec" onClick={onClose}>{t('cancel')}</button>

@@ -2256,6 +2256,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "webpki-root-certs",
  "wiremock",
  "zbus 5.19.0",
 ]

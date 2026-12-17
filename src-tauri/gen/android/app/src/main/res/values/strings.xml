@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"KeeWeb Nobi"</string>
+    <string name="main_activity_title">"KeeWeb Nobi"</string>
+    <string name="sign_in">Waiting for you to sign in</string>
+</resources>

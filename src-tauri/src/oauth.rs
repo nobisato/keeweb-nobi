@@ -1,5 +1,6 @@
 //! Sign-in with PKCE. The browser returns to a one-off listener on the loopback address.
 use crate::config::Provider;
+use crate::platform::SIGNED_IN;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::future::{select, Either};
 use serde::Deserialize;
@@ -13,7 +14,6 @@ use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
-const KEYRING_SERVICE: &str = "keeweb-nobi";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -187,13 +187,13 @@ async fn wait_for_code(
             .map(|u| u.query_pairs().into_owned().collect())
             .unwrap_or_default();
         let ours = query.get("state").is_some_and(|s| s == state);
-        let (status, body) = if ours {
-            ("200 OK", "You can close this tab and return to KeeWeb Nobi.")
+        let (status, (kind, body)) = if ours {
+            ("200 OK", SIGNED_IN)
         } else {
-            ("404 Not Found", "Not found")
+            ("404 Not Found", ("text/plain", "Not found"))
         };
         let reply = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         let _ = sock.write_all(reply.as_bytes()).await;
@@ -210,6 +210,7 @@ pub async fn sign_in(
     ep: &Endpoints,
     client: &Client,
     open: impl FnOnce(&str) -> Result<(), String>,
+    back: impl FnOnce(),
 ) -> Result<SignIn, String> {
     if client.id.is_empty() {
         return Err("not-configured".into());
@@ -225,6 +226,7 @@ pub async fn sign_in(
     let query = tokio::time::timeout(SIGN_IN_TIMEOUT, wait_for_code(listener, &state))
         .await
         .map_err(|_| "sign-in-timeout")??;
+    back();
     let code = query.get("code").ok_or("sign-in-cancelled")?;
     let reply = token_request(
         http,
@@ -282,43 +284,11 @@ async fn token_request(
     }
 }
 
-fn entry(p: Provider) -> Result<keyring::Entry, String> {
-    let name = if p == Provider::OneDrive { "onedrive" } else { "gdrive" };
-    keyring::Entry::new(KEYRING_SERVICE, name).map_err(|_| "keyring".into())
-}
-
-pub fn load_refresh(p: Provider) -> Result<Option<String>, String> {
-    match entry(p)?.get_password() {
-        Ok(t) => Ok(Some(t)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("keyring".into()),
-    }
-}
-
-pub fn store_refresh(p: Provider, token: &str) -> Result<(), String> {
-    entry(p)?.set_password(token).map_err(|_| "keyring".into())
-}
-
-pub fn forget_refresh(p: Provider) -> Result<(), String> {
-    match entry(p)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("keyring".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use wiremock::matchers::{body_string_contains, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    /// Read-only check against the real keyring: cargo test -- --ignored
-    #[tokio::test]
-    #[ignore]
-    async fn system_keyring_answers() {
-        let r = tokio::task::spawn_blocking(|| load_refresh(Provider::OneDrive)).await.unwrap();
-        assert!(r.is_ok(), "{r:?}");
-    }
 
     #[test]
     fn pkce_example_from_rfc7636() {
@@ -367,7 +337,7 @@ mod tests {
             });
             Ok(())
         };
-        let s = sign_in(&http, Provider::GDrive, &ep, &client, browser).await.unwrap();
+        let s = sign_in(&http, Provider::GDrive, &ep, &client, browser, || ()).await.unwrap();
         assert_eq!((s.access.token.as_str(), s.refresh.as_str()), ("A", "R"));
         assert_eq!(s.picked, ["f1", "f2"]);
     }

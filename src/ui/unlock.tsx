@@ -5,7 +5,8 @@ import wallpaper from '../assets/wallpaper.jpg';
 import { codeOf, Session } from '../core/session';
 import * as V from '../core/vault';
 import { clock, errorText, t } from '../i18n';
-import { Bar, Dialog, Icon, IconButton, Strength } from './parts';
+import { phone, useBack } from '../phone';
+import { ask, Bar, Dialog, Icon, IconButton, Strength } from './parts';
 
 function Clock() {
     const [now, setNow] = useState(() => new Date());
@@ -21,9 +22,11 @@ interface Props {
     /** Resolves when the vault that was just locked has finished saving. */
     settled: () => Promise<unknown>;
     onOpen: (s: Session, v: VaultInfo) => void;
+    /** Do not ask for a fingerprint until the app is opened again. */
+    quiet: boolean;
 }
 
-export function Unlock({ settled, onOpen }: Props) {
+export function Unlock({ settled, onOpen, quiet }: Props) {
     const [vaults, setVaults] = useState<VaultInfo[] | null>(null);
     const [chosen, choose] = useState<VaultInfo | null>(null);
     const [cloud, setCloud] = useState<CloudStatus[]>([]);
@@ -32,7 +35,8 @@ export function Unlock({ settled, onOpen }: Props) {
     const [keyFile, setKeyFile] = useState<{ name: string; data: string } | null>(null);
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
-    const [stuck, setStuck] = useState(false);
+    /** The vault cannot be opened, but this device may hold a copy. */
+    const [stuck, setStuck] = useState<'' | 'setAside' | 'openBackup'>('');
     const [menu, setMenu] = useState(false);
     const [failures, setFailures] = useState(0);
     const field = useRef<HTMLInputElement>(null);
@@ -56,33 +60,82 @@ export function Unlock({ settled, onOpen }: Props) {
         api.cloudStatus().then(setCloud, () => {});
     }, []);
 
+    /** Something runs or another app's file picker is open, which `busy` does not always say. */
+    const working = useRef(false);
     const attempt = async (label: string, f: () => Promise<void>) => {
+        working.current = true;
         setBusy(label);
         setError('');
-        setStuck(false);
+        setStuck('');
         try {
             await f();
         } catch (e) {
-            setStuck(codeOf(e) === 'stash-unreadable');
+            setStuck(codeOf(e) === 'stash-unreadable' ? 'setAside' : label === t('unlocking') && ['not-found', 'damaged'].includes(codeOf(e)) ? 'openBackup' : '');
             if (codeOf(e) === 'wrong-key') {
                 setPassword('');
                 setFailures((n) => n + 1);
             }
             setError(errorText(codeOf(e)));
         }
+        working.current = false;
         setBusy('');
     };
 
+    const openWith = async (v: VaultInfo, cred: ReturnType<typeof V.credentials>) => {
+        const before = locks.current;
+        await settled();
+        const s = await Session.open(backend, v.id, cred);
+        setPassword('');
+        // The screen was locked while this was running, so the vault stays locked too.
+        if (locks.current === before) onOpen(s, v);
+    };
     const unlock = () =>
-        attempt(t('unlocking'), async () => {
-            const before = locks.current;
-            const cred = V.credentials(password, keyFile ? V.fromB64(keyFile.data) : undefined);
-            await settled();
-            const s = await Session.open(backend, chosen!.id, cred);
-            setPassword('');
-            // The screen was locked while this was running, so the vault stays locked too.
-            if (locks.current === before) onOpen(s, chosen!);
+        attempt(t('unlocking'), () => openWith(chosen!, V.credentials(password, keyFile ? V.fromB64(keyFile.data) : undefined)));
+
+    /** Whether the chosen vault opens with a fingerprint. Null while that is not known yet. */
+    const [finger, setFinger] = useState<boolean | null>(phone ? null : false);
+    const asking = useRef(false);
+    const askFinger = async (v: VaultInfo) => {
+        if (asking.current || working.current || dialog) return;
+        asking.current = true;
+        setError('');
+        try {
+            const key = await api.fingerLoad(v.id, t('fingerOpen', v.name), t('usePassword'));
+            await attempt(t('unlocking'), async () => {
+                try {
+                    await openWith(v, await V.credentialsOf(key));
+                } catch (e) {
+                    if (codeOf(e) !== 'wrong-key') throw e;
+                    setFinger(false);
+                    await api.fingerForget(v.id);
+                    throw 'finger-old';
+                }
+            });
+        } catch (e) {
+            if (codeOf(e) === 'finger-gone') setFinger(false);
+            if (codeOf(e) !== 'cancelled') setError(errorText(codeOf(e)));
+        }
+        asking.current = false;
+    };
+    const askRef = useRef(askFinger);
+    askRef.current = askFinger;
+    useEffect(() => {
+        if (!phone || !chosen) return;
+        let live = true;
+        setFinger(null);
+        api.finger(chosen.id).then((f) => f.can === 'ready' && f.saved, () => false).then((on) => {
+            if (!live) return;
+            setFinger(on);
+            if (on && !quiet) askRef.current(chosen);
         });
+        return () => { live = false; };
+    }, [chosen?.id]);
+    useEffect(() => {
+        if (!finger || !chosen) return;
+        const seen = () => document.visibilityState === 'visible' && askRef.current(chosen);
+        document.addEventListener('visibilitychange', seen);
+        return () => document.removeEventListener('visibilitychange', seen);
+    }, [finger, chosen?.id]);
 
     const added = async (v: VaultInfo | null | undefined) => {
         setDialog(null);
@@ -91,6 +144,9 @@ export function Unlock({ settled, onOpen }: Props) {
 
     const connect = (p: Provider) =>
         attempt(t('browser'), async () => {
+            // There is room for one account each.
+            const there = vaults!.find((v) => v.kind === p);
+            if (p === 'gdrive' && there && !(await ask(t('askAccount'), t('askAccountText', there.name), t('next')))) return;
             const status = cloud.find((c) => c.provider === p);
             if (p === 'gdrive') {
                 const files = await api.connect(p);
@@ -102,8 +158,12 @@ export function Unlock({ settled, onOpen }: Props) {
             setDialog('onedrive');
         });
 
+    useBack(menu, () => setMenu(false));
+
     // Ready to type at once, and again after a wrong password.
-    useEffect(() => field.current?.focus(), [chosen?.id, failures, busy]);
+    useEffect(() => {
+        if (finger === false) field.current?.focus();
+    }, [chosen?.id, failures, busy, finger]);
 
     if (!vaults) return null;
     const usable = cloud.filter((c) => c.configured);
@@ -111,12 +171,13 @@ export function Unlock({ settled, onOpen }: Props) {
     const pick = (v: VaultInfo) => {
         choose(v);
         setError('');
-        setStuck(false);
+        setStuck('');
         setPassword('');
         setKeyFile(null);
     };
     const forget = (v: VaultInfo) =>
         attempt('', async () => {
+            if (!(await ask(t('askForget', v.name), t(v.own ? 'askForgetOwn' : 'askForgetText'), t(v.own ? 'deleteForever' : 'remove')))) return;
             await api.forgetVault(v.id);
             await reload(v.id === chosen?.id ? undefined : chosen!);
         });
@@ -168,7 +229,7 @@ export function Unlock({ settled, onOpen }: Props) {
                     <form key={chosen.id} onSubmit={(e) => { e.preventDefault(); if (!busy && (password || keyFile)) unlock(); }}>
                         <div class="pass" key={`${failures}`} data-wrong={failures > 0 && !!error}>
                             <input
-                                ref={field} type={(shown ? 'text' : 'password') as 'text'} value={password} placeholder={t('enterPassword')}
+                                ref={field} type={(shown ? 'text' : 'password') as 'text'} value={password} placeholder={t('enterPassword')} autocomplete="off" autocapitalize="none"
                                 aria-label={t('masterPassword')} disabled={busy === t('unlocking')} onInput={(e) => setPassword(e.currentTarget.value)} spellcheck={false}
                             />
                             {password && <IconButton n={shown ? 'hide' : 'eye'} label={t(shown ? 'hide' : 'show')} onClick={() => show(!shown)} />}
@@ -176,10 +237,12 @@ export function Unlock({ settled, onOpen }: Props) {
                         </div>
                     </form>
                 ) : <div class="start">{add}</div>}
+                {finger && chosen && !busy && <IconButton n="finger" label={t('finger')} cls="finger" onClick={() => askFinger(chosen)} />}
                 <div class="note">
                     {busy ? <p role="status">{busy}</p> : error ? <p role="alert">{error}</p> : !chosen && <p>{t('welcomeText')}</p>}
+                    {busy === t('browser') && <button type="button" onClick={() => api.cancelSignIn()}>{t('cancel')}</button>}
                     {stuck && (
-                        <button type="button" onClick={() => attempt('', async () => { await api.setAside(chosen!.id); await reload(chosen!); })}>{t('setAside')}</button>
+                        <button type="button" onClick={() => attempt('', async () => { const copy = await api.setAside(chosen!.id); await reload(stuck === 'openBackup' ? copy : chosen!); })}>{t(stuck)}</button>
                     )}
                     {chosen && !busy && !stuck && (
                         <button type="button" onClick={() => (keyFile ? setKeyFile(null) : attempt('', async () => setKeyFile(await api.pickKeyFile())))}>

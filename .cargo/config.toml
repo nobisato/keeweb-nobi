@@ -1,0 +1,8 @@
+[env]
+# Added to the Android WebView: keyboards are asked not to learn from what is typed here.
+WRY_RUSTWEBVIEW_CLASS_EXTENSION = """
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? =
+        super.onCreateInputConnection(outAttrs).also {
+            outAttrs.imeOptions = outAttrs.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+"""
