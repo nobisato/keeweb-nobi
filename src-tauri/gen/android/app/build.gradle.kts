@@ -83,6 +83,14 @@ kotlin {
     }
 }
 
+// The licences of the libraries ship inside the app, as on Linux.
+val licenses = tasks.register<Copy>("copyLicenses") {
+    from("../../../../LICENSE", "../../../../THIRD-PARTY-LICENSES.txt")
+    into("build/licenses")
+}
+android.sourceSets.getByName("main").assets.srcDir(file("build/licenses"))
+tasks.named("preBuild") { dependsOn(licenses) }
+
 rust {
     rootDirRel = "../../../"
 }

@@ -18,6 +18,7 @@
 
 1. Đổi số phiên bản ở `package.json`, `src-tauri/Cargo.toml` và `src-tauri/tauri.conf.json` cho giống nhau. Ghi thay đổi vào `CHANGELOG.md`.
 2. Nếu đã đổi thư viện: `npm ci && python3 scripts/licenses.py`.
-3. Commit, push, rồi gắn thẻ: `git tag v0.1.0 && git push origin v0.1.0`.
+3. Commit, push, rồi gắn thẻ: `git tag v0.2.0 && git push origin v0.2.0`.
 4. GitHub tự chạy test, đóng gói và tạo một **bản nháp** ở mục Releases.
-5. Tải file trong bản nháp về, cài thử, đăng nhập thử, rồi bấm *Publish release*.
+5. Dựng APK trên máy có khóa ký: `scripts/apk.sh` (xem [android.md](android.md)), đổi tên thành `keeweb-nobi-<phiên bản>.apk` rồi kéo vào bản nháp. Khóa ký không đưa lên GitHub.
+6. Tải file trong bản nháp về, cài thử, đăng nhập thử, rồi bấm *Publish release*.

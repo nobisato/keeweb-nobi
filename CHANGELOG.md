@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.2.0 (beta)
 
 - Android app, with the same features as on Linux, and unlocking with a fingerprint.
 - Deleting, removing a vault from the list, disconnecting an account, restoring an earlier version and closing a form with unsaved changes now ask first.

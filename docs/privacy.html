@@ -12,7 +12,7 @@
 <p><a href="./">KeeWeb Nobi</a></p>
 <h1>Privacy policy</h1>
 <p class="lead">In force from 17 December 2026</p>
-<p>KeeWeb Nobi runs on your computer. The developer runs no server for it and receives no data from it: no passwords, no files, no account details, no statistics and no crash reports.</p>
+<p>KeeWeb Nobi runs on your computer or phone. The developer runs no server for it and receives no data from it: no passwords, no files, no account details, no statistics and no crash reports.</p>
 <h2>What the app accesses</h2>
 <p>You can use the app without any online account. If you sign in to one, the app accesses only this:</p>
 <ul>
@@ -21,11 +21,17 @@
 </ul>
 <h2>What it is used for</h2>
 <p>Only to open your vault, save your changes to it and notice changes made on your other devices. It is not used for advertising, profiling or training AI models.</p>
-<h2>Where it is stored</h2>
+<h2>Where it is stored on Linux</h2>
 <ul>
 <li>An encrypted copy of the vault and up to 17 encrypted backups stay on your computer, in <code>~/.local/share/io.github.keewebnobi.app</code>.</li>
 <li>The sign-in token is stored in your system keyring. Your master password is not stored.</li>
 <li>The vault list and settings are in <code>~/.config/io.github.keewebnobi.app</code>.</li>
+</ul>
+<h2>Where it is stored on Android</h2>
+<ul>
+<li>The encrypted copy of the vault, the encrypted backups, the vault list and the settings are in the app's own storage, which other apps cannot read. They are left out of the phone's backups.</li>
+<li>The sign-in token is encrypted with a key in the phone's keystore. Your master password is not stored.</li>
+<li>If you turn on fingerprint unlock, a key made from your master password is stored too. It is encrypted, and the phone releases it only after a fingerprint check. The check is done by Android; the app never sees your fingerprint.</li>
 </ul>
 <h2>Who it is shared with</h2>
 <p>Nobody. The app connects directly to Google or Microsoft over an encrypted connection, only for the service you signed in to. Their own privacy policies apply to what you store with them. Websites saved in a login open in your browser when you click them.</p>
@@ -33,8 +39,9 @@
 <p>KeeWeb Nobi's use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 <h2>How to delete it</h2>
 <ul>
-<li><b>Settings, Disconnect</b> deletes the sign-in token from your computer. To withdraw the permission as well, remove KeeWeb Nobi at <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a> or <a href="https://account.live.com/consent/Manage">account.live.com/consent/Manage</a>.</li>
-<li>Uninstalling the app leaves your files in place. Delete the two folders above to remove the copies, backups and settings.</li>
+<li><b>Settings, Disconnect</b> deletes the sign-in token from your device. To withdraw the permission as well, remove KeeWeb Nobi at <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a> or <a href="https://account.live.com/consent/Manage">account.live.com/consent/Manage</a>.</li>
+<li>On Linux, uninstalling the app leaves your files in place. Delete the two folders above to remove the copies, backups and settings.</li>
+<li>On Android, uninstalling the app deletes everything in its own storage, including the backups and changes that are not synced yet. Vault files you saved elsewhere stay.</li>
 </ul>
 <h2>Changes and questions</h2>
 <p>Changes to this policy are published on this page, and <a href="https://github.com/nobisato/keeweb-nobi/commits/main/docs/privacy.html">every earlier version</a> stays visible. For questions, <a href="https://github.com/nobisato/keeweb-nobi/issues">open an issue</a>; please leave out anything private.</p>
