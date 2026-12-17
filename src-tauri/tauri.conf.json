@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "keeweb-nobi",
+  "version": "0.1.0",
+  "identifier": "io.github.keewebnobi.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "KeeWeb Nobi",
+        "width": 1120,
+        "height": 740,
+        "minWidth": 380,
+        "minHeight": 480,
+        "dragDropEnabled": false,
+        "decorations": false,
+        "transparent": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "category": "Utility",
+    "publisher": "KeeWeb Nobi",
+    "shortDescription": "KeePass-compatible password manager",
+    "longDescription": "Opens and saves .kdbx vaults and syncs them with OneDrive and Google Drive. Unofficial, not affiliated with the KeeWeb project.",
+    "license": "MIT",
+    "homepage": "https://nobisato.github.io/keeweb-nobi/",
+    "linux": {
+      "deb": {
+        "recommends": ["gnome-keyring"],
+        "desktopTemplate": "app.desktop",
+        "files": { "/usr/share/doc/keeweb-nobi/THIRD-PARTY-LICENSES.txt": "../THIRD-PARTY-LICENSES.txt", "/usr/share/doc/keeweb-nobi/copyright": "../LICENSE" }
+      },
+      "rpm": {
+        "desktopTemplate": "app.desktop",
+        "files": { "/usr/share/doc/keeweb-nobi/THIRD-PARTY-LICENSES.txt": "../THIRD-PARTY-LICENSES.txt", "/usr/share/doc/keeweb-nobi/copyright": "../LICENSE" }
+      }
+    }
+  }
+}

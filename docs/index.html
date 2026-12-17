@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KeeWeb Nobi: a small password manager for Linux</title>
+<meta name="description" content="Opens KeePass .kdbx vaults and syncs them with your own OneDrive or Google Drive.">
+<link rel="icon" href="img/logo.svg">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+<img class="logo" src="img/logo.svg" alt="">
+<h1>KeeWeb Nobi</h1>
+<p class="lead">A small password manager for Linux. It keeps your passwords in an encrypted KeePass file that you own, and can sync that file with your own OneDrive or Google Drive.</p>
+<p><a class="get" href="https://github.com/nobisato/keeweb-nobi/releases">Download for Linux</a></p>
+<img class="shot" src="img/main.webp" width="1120" height="740" alt="The main window: groups on the left, a list of logins, and the details of one login.">
+<h2>One file, on all your devices</h2>
+<p>Vaults are ordinary <code>.kdbx</code> files. The same vault opens in Keepass2Android and in KeePass apps on iPhone. When two devices change it, both sets of changes are merged.</p>
+<h2>Why it asks for Google Drive access</h2>
+<p>Only so that you can open and save a vault that is in your Drive. You choose the file in Google's own picker, and the app can see only the files you choose there. Signing in is optional: vaults on your computer work without it.</p>
+<h2>No server in between</h2>
+<p>There is no KeeWeb Nobi account, no tracking and no server of ours. Your computer talks directly to Google or Microsoft, and what it uploads is already encrypted with your master password.</p>
+<h2>Still a beta</h2>
+<p>Nobody outside the project has audited it yet. Please keep a separate copy of your vault.</p>
+<footer>
+<p><a href="privacy.html">Privacy policy</a>, <a href="https://github.com/nobisato/keeweb-nobi">source code</a>, <a href="https://github.com/nobisato/keeweb-nobi/issues">help</a></p>
+<p>KeeWeb Nobi is an unofficial project. It is not affiliated with or endorsed by KeeWeb, KeePass, Google or Microsoft.</p>
+</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KeeWeb Nobi
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass={{exec}}
+Categories=Utility;Security;
+Keywords=password;keepass;kdbx;vault;
+Terminal=false
