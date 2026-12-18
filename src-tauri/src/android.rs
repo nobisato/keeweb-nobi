@@ -50,7 +50,7 @@ pub fn pick_vault(_: &AppHandle) -> Res<Option<(String, PathBuf)>> {
     Ok(pick(true)?.map(|d| (d.name, d.uri.into())))
 }
 
-pub fn create_vault(_: &AppHandle, name: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
+pub fn create_file(_: &AppHandle, name: &str, _ext: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
     let Some(d) = call::<Picked>("create", json!({ "name": name }))?.file else { return Ok(None) };
     let path = PathBuf::from(d.uri);
     // Android lets people choose a file that is already there.

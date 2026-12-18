@@ -58,6 +58,8 @@ export const api = {
     /** Turns unsynced changes, or else the newest backup, into a vault of their own. */
     setAside: (id: string) => invoke<VaultInfo>('vault_set_aside', { id }),
     pickKeyFile: () => invoke<{ name: string; data: string } | null>('key_file_pick'),
+    /** Returns false if no place was chosen. */
+    saveKeyFile: (name: string, data: string) => invoke<boolean>('key_file_save', { name, data }),
     argon2: (a: Record<string, string | number>) => invoke<string>('argon2', a),
     cloudStatus: () => invoke<CloudStatus[]>('cloud_status'),
     connect: (provider: Provider) => invoke<VaultInfo[]>('cloud_connect', { provider }),

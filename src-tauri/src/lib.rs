@@ -179,14 +179,24 @@ async fn vault_pick(handle: AppHandle, app: State<'_, App>) -> Res<Option<VaultI
 #[tauri::command]
 async fn vault_create(handle: AppHandle, app: State<'_, App>, data: String) -> Res<Option<VaultInfo>> {
     let data = vault_data(&data)?;
-    blocking(move || platform::create_vault(&handle, "passwords.kdbx", &data)).await?.map(|f| add_file(&app, f)).transpose()
+    blocking(move || platform::create_file(&handle, "passwords.kdbx", "kdbx", &data)).await?.map(|f| add_file(&app, f)).transpose()
 }
 
 /// Saves a copy where the user wants it. Returns false if they changed their mind.
 #[tauri::command]
 async fn vault_export(handle: AppHandle, name: String, data: String) -> Res<bool> {
     let data = vault_data(&data)?;
-    Ok(blocking(move || platform::create_vault(&handle, &name, &data)).await?.is_some())
+    Ok(blocking(move || platform::create_file(&handle, &name, "kdbx", &data)).await?.is_some())
+}
+
+/// Saves a new key file where the person chooses. The app keeps no copy of it.
+#[tauri::command]
+async fn key_file_save(handle: AppHandle, name: String, data: String) -> Res<bool> {
+    let data = STANDARD.decode(data).map_err(text)?;
+    if data.len() > 1024 * 1024 {
+        return Err("key-file-too-large".into());
+    }
+    Ok(blocking(move || platform::create_file(&handle, &name, "keyx", &data)).await?.is_some())
 }
 
 /// Removes the vault from the list. The vault file itself stays where it is, unless only this app can reach it.
@@ -571,7 +581,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             vaults, vault_pick, vault_create, vault_export, vault_forget, vault_read, vault_rev, vault_write, vault_stash,
-            vault_set_aside, key_file_pick, argon2, cloud_status, cloud_connect, cloud_cancel, cloud_disconnect, onedrive_list, onedrive_add,
+            vault_set_aside, key_file_pick, key_file_save, argon2, cloud_status, cloud_connect, cloud_cancel, cloud_disconnect, onedrive_list, onedrive_add,
             copy, settings, settings_save, open_url, busy,
             #[cfg(target_os = "android")] platform::insets,
             #[cfg(target_os = "android")] platform::bars,

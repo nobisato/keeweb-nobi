@@ -268,6 +268,7 @@ export function NewPassword(p: { submit: string; onSubmit: (password: string) =>
             onSubmit={async (e) => {
                 e.preventDefault();
                 if (a !== b) return setError(t('mismatch'));
+                if (V.strength(a).level === 'weak' && !(await ask(t('askWeak'), t('askWeakText'), t('useAnyway')))) return;
                 setBusy(true);
                 setError('');
                 await p.onSubmit(a).catch((x) => setError(errorText(codeOf(x))));
@@ -277,6 +278,7 @@ export function NewPassword(p: { submit: string; onSubmit: (password: string) =>
             <div class="pass"><input type="password" autofocus value={a} placeholder={t('newPassword')} aria-label={t('newPassword')} onInput={(e) => setA(e.currentTarget.value)} /></div>
             <div class="pass"><input type="password" value={b} placeholder={t('repeatPassword')} aria-label={t('repeatPassword')} onInput={(e) => setB(e.currentTarget.value)} /></div>
             {a && <Strength value={a} />}
+            {a && V.strength(a).level !== 'strong' && <p class="soft">{t('masterHint')}</p>}
             {error && <p class="err" role="alert">{error}</p>}
             <div class="btns">
                 <button type="button" class="sec" onClick={p.onClose}>{t('cancel')}</button>

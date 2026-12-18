@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type CloudStatus, type Finger, type Provider, type Settings } from '../api';
 import { codeOf, type Session } from '../core/session';
-import { keyOf } from '../core/vault';
+import { keyOf, newKeyFile, toB64 } from '../core/vault';
 import { errorText, t } from '../i18n';
 import { phone } from '../phone';
 import { ask, Bar, Dialog, Icon, Switch, type IconName } from './parts';
@@ -35,6 +35,27 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
             if (codeOf(e) !== 'cancelled') p.toast(errorText(codeOf(e)));
         }
         await loadFinger();
+    };
+
+    const [hasKeyFile, setHasKeyFile] = useState(p.session.hasKeyFile);
+    const keyFile = async () => {
+        const on = !hasKeyFile;
+        if (!(await (on ? ask(t('askKeyFile'), t('askKeyFileText'), t('createKeyFile')) : ask(t('askNoKeyFile'), t('askNoKeyFileText'), t('remove'))))) return;
+        setBusy(true);
+        try {
+            const file = on ? await newKeyFile() : null;
+            // The file is saved first: a vault that needs a file nobody kept could never be opened again.
+            if (file && !(await api.saveKeyFile(p.name.replace(/\.kdbx$/i, '') + '.keyx', toB64(file)))) return;
+            await p.session.setKeyFile(file);
+            setHasKeyFile(on);
+            p.toast(`${t(on ? 'keyFileAdded' : 'keyFileRemoved')} ${t('keyFileOld')}`);
+            // What is stored opens the vault the old way only.
+            if (finger?.saved) await useFinger(true);
+        } catch (e) {
+            p.toast(errorText(codeOf(e)));
+        } finally {
+            setBusy(false);
+        }
     };
 
     const account = async (c: CloudStatus, again = false) => {
@@ -109,6 +130,9 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
                     )}
                     <Line n="key" color="#7c7c85" title={t('changePassword')}>
                         <button type="button" class="sec" onClick={() => setChanging(true)}>{t('change')}</button>
+                    </Line>
+                    <Line n="file" color="#4b4ba8" title={t('keyFileTitle')} note={t(hasKeyFile ? 'keyFileOn' : 'keyFileOff')}>
+                        <button type="button" class="sec" disabled={busy} onClick={keyFile}>{t(hasKeyFile ? 'remove' : 'add')}</button>
                     </Line>
                 </div>
                 <h3>{t('general')}</h3>

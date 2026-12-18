@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- Settings can add a key file to a vault, or remove it. The vault then opens only with the password and the file.
+- The password meter now rates common words, keyboard rows, years and dates as weak, and a weak master password is confirmed before use.
+
 ## 0.2.0 (beta)
 
 - Android app, with the same features as on Linux, and unlocking with a fingerprint.

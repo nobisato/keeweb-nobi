@@ -37,6 +37,7 @@ export async function mockBackend() {
         argon2,
         cloud_status: () => [{ provider: 'onedrive', configured: true, connected: true }, { provider: 'gdrive', configured: true, connected: false }],
         vault_export: () => true,
+        key_file_save: () => true,
         onedrive_list: () => [{ id: '1', name: 'Documents', folder: true }, { id: '2', name: 'personal.kdbx', folder: false }],
         insets: () => ({ top: 32, right: 0, bottom: 24, left: 0 }),
         copy: (a) => (a.secret ? settings.clipboardSeconds : 0),

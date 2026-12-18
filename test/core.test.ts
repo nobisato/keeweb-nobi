@@ -183,6 +183,10 @@ describe('passwords', () => {
         expect(V.strength('summer2019').level).toBe('weak');
         expect(V.strength('aaaaaaaaaaaaaaaaaaaaaaaa').level).toBe('weak');
         expect(V.strength('1234567890123456').level).toBe('weak');
+        expect(V.strength('Password123!').level).toBe('weak');
+        expect(V.strength('Matkhau@2024').level).toBe('weak');
+        expect(V.strength('tien15081990').level).toBe('weak');
+        expect(V.strength('ca-phe-mua-den-tao-xe').level).toBe('strong');
         expect(V.strength(V.generate({ length: 20, digits: true, symbols: true })).level).toBe('strong');
     });
 });
@@ -322,6 +326,26 @@ describe('session', () => {
         await a.changePassword('mới');
         expect(titles(await V.load(V.fromB64(f.data), cred('mới')))).toEqual(['from b']);
         await expect(Session.open(f, 'v', cred())).rejects.toMatchObject({ code: 'wrong-key' });
+    });
+
+    it('adds and removes a key file, keeping the password', async () => {
+        const f = await start();
+        const a = await Session.open(f, 'v', cred());
+        const file = await V.newKeyFile();
+        expect(new TextDecoder().decode(file)).toContain('<Version>2.0</Version>');
+        await a.setKeyFile(file);
+        expect(a.hasKeyFile).toBe(true);
+        await expect(Session.open(f, 'v', cred())).rejects.toMatchObject({ code: 'wrong-key' });
+        await expect(Session.open(f, 'v', V.credentials('', V.buf(file)))).rejects.toMatchObject({ code: 'wrong-key' });
+        const b = await Session.open(f, 'v', V.credentials('mật khẩu chính', V.buf(file)));
+        await b.setKeyFile(null);
+        expect(b.hasKeyFile).toBe(false);
+        await Session.open(f, 'v', cred());
+    });
+
+    it('will not remove the key file of a vault without a password', async () => {
+        const file = await V.newKeyFile();
+        await expect(V.withKeyFile(V.credentials('', V.buf(file)), null)).rejects.toMatchObject({ code: 'no-password' });
     });
 
     it('keeps the old password when a change cannot reach the vault', async () => {

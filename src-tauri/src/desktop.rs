@@ -17,12 +17,13 @@ pub fn pick_vault(handle: &AppHandle) -> Res<Option<(String, PathBuf)>> {
     Ok(Some((name_of(&path), path)))
 }
 
-pub fn create_vault(handle: &AppHandle, name: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
-    let dialog = handle.dialog().file().add_filter("KeePass", &["kdbx"]).set_file_name(name);
+/// Writes a new file where the person chooses. `ext` is "kdbx" or "keyx".
+pub fn create_file(handle: &AppHandle, name: &str, ext: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
+    let dialog = handle.dialog().file().add_filter("KeePass", &[ext]).set_file_name(name);
     let Some(p) = dialog.blocking_save_file() else { return Ok(None) };
     let mut path = p.into_path().map_err(text)?;
-    if path.extension().is_none_or(|e| e != "kdbx") {
-        path.as_mut_os_string().push(".kdbx");
+    if path.extension().is_none_or(|e| e != ext) {
+        path.as_mut_os_string().push(format!(".{ext}"));
     }
     files::write_new(&path, data).map_err(files::exists_as("exists"))?;
     Ok(Some((name_of(&path), path)))

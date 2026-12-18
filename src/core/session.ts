@@ -1,6 +1,6 @@
 // An open vault, and the rules for saving and merging it.
 import type { KdbxCredentials } from 'kdbxweb';
-import { fromB64, load, merge, serialize, strengthen, toB64, VaultError, withPassword, type Db } from './vault';
+import { fromB64, load, merge, serialize, strengthen, toB64, VaultError, withKeyFile, withPassword, type Db } from './vault';
 
 export interface ReadResult {
     data: string;
@@ -170,12 +170,25 @@ export class Session {
      * Also raises weak key derivation, which a better password alone does not make up for.
      */
     changePassword(password: string): Promise<void> {
+        return this.rekey((old) => withPassword(old, password));
+    }
+
+    /** Adds a key file, or removes it with null. Fails like changePassword. */
+    setKeyFile(keyFile: Uint8Array | null): Promise<void> {
+        return this.rekey((old) => withKeyFile(old, keyFile));
+    }
+
+    get hasKeyFile() {
+        return !!this.db.credentials.keyFileHash;
+    }
+
+    private rekey(make: (old: Db['credentials']) => Promise<Db['credentials']>): Promise<void> {
         return this.run(async () => {
             const { db, status, error } = this;
             const old = db.credentials;
             const changed = db.meta.keyChanged;
             const kdf = db.header.kdfParameters;
-            const fresh = await withPassword(old, password);
+            const fresh = await make(old);
             this.set('saving');
             for (let i = 0; ; i++) {
                 let data = '';

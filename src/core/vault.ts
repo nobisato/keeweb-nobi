@@ -67,6 +67,18 @@ export async function withPassword(old: K.KdbxCredentials, password: string): Pr
     return c;
 }
 
+/** A new KeePass 2 key file (.keyx) with 32 random bytes. */
+export const newKeyFile = () => K.Credentials.createRandomKeyFile(2);
+
+/** The same password with a new key file, or with none. A vault must keep at least one of them. */
+export async function withKeyFile(old: K.KdbxCredentials, keyFile: Uint8Array | null): Promise<K.KdbxCredentials> {
+    if (!keyFile && !old.passwordHash) throw new VaultError('no-password');
+    const c = new K.Credentials(null, keyFile);
+    await c.ready;
+    c.passwordHash = old.passwordHash;
+    return c;
+}
+
 /** What opens a vault, without the password itself: the hashes that KeePass derives its key from. */
 export function keyOf(c: K.KdbxCredentials): string {
     const b64 = (v?: K.ProtectedValue) => v && toB64(v.getBinary());
@@ -442,13 +454,17 @@ export interface Strength {
     percent: number;
 }
 
+const COMMON = /pass(word|wd)?|mat ?khau|admin|qwerty|asdf|zxcv|iloveyou|anhyeuem|welcome|letmein|login|abc|(0?[1-9]|[12]\d|3[01])(0?[1-9]|1[0-2])(19|20)\d\d|(19|20)\d\d/gi;
+
 /** A rough upper bound. It cannot recognise a leaked or reused password. */
 export function strength(p: string): Strength {
     const kinds: [RegExp, number][] = [[/[a-z]/, 26], [/[A-Z]/, 26], [/\d/, 10], [/[^A-Za-z\d]/, 33]];
     const pool = kinds.reduce((n, [re, size]) => n + (re.test(p) ? size : 0), 0);
+    // Common words, keyboard rows, years and dates are what guessing tools try first: each counts as one character.
+    const plain = p.replace(COMMON, '\u0001');
     // Repeats and runs such as "aaaa" or "1234" count once.
     let length = 0;
-    const c = [...p].map((x) => x.codePointAt(0)!);
+    const c = [...plain].map((x) => x.codePointAt(0)!);
     c.forEach((x, i) => {
         const d = x - c[i - 1];
         if (!(i > 1 && Math.abs(d) <= 1 && d === c[i - 1] - c[i - 2])) length++;
