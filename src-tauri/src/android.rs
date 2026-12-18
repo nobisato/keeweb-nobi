@@ -61,11 +61,11 @@ pub fn create_file(_: &AppHandle, name: &str, _ext: &str, data: &[u8]) -> Res<Op
     Ok(Some((d.name, path)))
 }
 
-pub fn pick_key_file(_: &AppHandle) -> Res<Option<(String, Vec<u8>)>> {
+pub fn pick_file(_: &AppHandle, max: usize) -> Res<Option<(String, Vec<u8>)>> {
     let Some(d) = pick(false)? else { return Ok(None) };
     let data = read(Path::new(&d.uri))?.ok_or("not-found")?;
-    if data.len() > 1024 * 1024 {
-        return Err("key-file-too-large".into());
+    if data.len() > max {
+        return Err("file-too-large".into());
     }
     Ok(Some((d.name, data)))
 }

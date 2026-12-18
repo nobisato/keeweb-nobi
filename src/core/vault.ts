@@ -276,21 +276,38 @@ export interface Item {
     groupName: string;
     deleted: boolean;
     weak: boolean;
+    /** The same password is used by another login that is not deleted. */
+    reused: boolean;
+    expired: boolean;
+    tags: string[];
+    /** One of COLORS, if the login has one. */
+    color?: string;
+    created: number;
+    modified: number;
     search: string;
     entry: Entry;
 }
 
+/** Colours a login can be marked with, stored as KeePass background colours. */
+export const COLORS = ['#e5484d', '#f76b15', '#f5c400', '#30a46c', '#0a66e8', '#8e4ec6'];
+
+export const atRisk = (i: Item) => i.weak || i.reused || i.expired;
+
 export const fold = (s: string) =>
     s.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase();
 
-export function items(db: Db): Item[] {
+export function items(db: Db, now = Date.now()): Item[] {
     const bin = binId(db);
     const out: Item[] = [];
+    const uses = new Map<string, number>();
     const walk = (g: K.KdbxGroup, deleted: boolean) => {
         deleted ||= g.uuid.id === bin;
         for (const e of g.entries) {
-            const [title, user, url] = ['Title', 'UserName', 'URL'].map((f) => field(e, f));
+            const [title, user, url, notes] = ['Title', 'UserName', 'URL', 'Notes'].map((f) => field(e, f));
             const password = field(e, 'Password');
+            if (!deleted && password) uses.set(password, (uses.get(password) ?? 0) + 1);
+            // Hidden extra fields are left out, as hidden values should not turn up by typing.
+            const open = extras(e).filter((x) => !x.secret).flatMap((x) => [x.name, x.value]);
             out.push({
                 id: e.uuid.id,
                 title,
@@ -300,13 +317,23 @@ export function items(db: Db): Item[] {
                 groupName: g.name ?? '',
                 deleted,
                 weak: !deleted && password !== '' && strength(password).level === 'weak',
-                search: fold([title, user, url, ...e.tags].join('\n')),
+                reused: false,
+                expired: !deleted && !!e.times.expires && !!e.times.expiryTime && e.times.expiryTime.getTime() <= now,
+                tags: e.tags.slice(),
+                color: COLORS.includes(e.bgColor?.toLowerCase() ?? '') ? e.bgColor!.toLowerCase() : undefined,
+                created: e.times.creationTime?.getTime() ?? 0,
+                modified: e.times.lastModTime?.getTime() ?? 0,
+                search: fold([title, user, url, notes, ...e.tags, ...open].join('\n')),
                 entry: e
             });
         }
         g.groups.forEach((s) => walk(s, deleted));
     };
     db.groups.forEach((g) => walk(g, false));
+    for (const i of out) {
+        const password = field(i.entry, 'Password');
+        i.reused = !i.deleted && password !== '' && (uses.get(password) ?? 0) > 1;
+    }
     const order = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
     return out.sort((a, b) => order.compare(a.title, b.title) || order.compare(a.user, b.user));
 }
@@ -326,10 +353,67 @@ const protect: Record<string, 'title' | 'userName' | 'password' | 'url' | 'notes
     Notes: 'notes'
 };
 
+const KNOWN = new Set(['Title', 'UserName', 'Password', 'URL', 'Notes', 'otp', 'TOTP Seed', 'TOTP Settings']);
+
+/** Whether a field is one of the login's own extra fields, such as a PIN, rather than one the app knows. */
+export const isExtra = (name: string) => !KNOWN.has(name) && !name.startsWith('TimeOtp-');
+
+export interface Extra {
+    name: string;
+    value: string;
+    /** Hidden on screen and kept encrypted in memory, like a password. */
+    secret: boolean;
+}
+
+export const extras = (e: Entry): Extra[] =>
+    [...e.fields].filter(([k]) => isExtra(k)).map(([name, v]) => ({ name, value: text(v), secret: typeof v !== 'string' }));
+
+/** Names must be filled in, differ from each other and from the fields the app knows. */
+export const badExtras = (list: Extra[]) =>
+    list.some((x, i) => !x.name.trim() || !isExtra(x.name.trim()) || list.findIndex((y) => y.name.trim() === x.name.trim()) !== i);
+
+export type Attachment = Entry['binaries'] extends Map<string, infer V> ? V : never;
+
+/** Puts a file in the vault's attachment store. It belongs to a login once the login's attachments name it. */
+export const newAttachment = (db: Db, data: Uint8Array | ArrayBuffer): Promise<Attachment> => db.createBinary(K.ProtectedValue.fromBinary(buf(data)));
+
+export function attachmentData(a: Attachment): Uint8Array {
+    const v = 'hash' in a ? a.value : a;
+    return new Uint8Array(v instanceof K.ProtectedValue ? v.getBinary() : v);
+}
+
+export const attachmentSize = (a: Attachment) => ('hash' in a ? a.value : a).byteLength;
+
+const sameFiles = (a: Map<string, Attachment>, b: Map<string, Attachment>) => a.size === b.size && [...a].every(([n, v]) => b.get(n) === v);
+
+/** Extra fields, attachments, tags, colour and expiry, each given whole and only when the form changed them. */
+export interface More {
+    extras?: Extra[];
+    files?: Map<string, Attachment>;
+    tags?: string[];
+    /** A colour from COLORS, or '' for none. */
+    color?: string;
+    /** null for never. */
+    expires?: Date | null;
+}
+
+/** Tags as KeePass keeps them: trimmed, without empty or repeated ones. */
+export const cleanTags = (list: string[]) => [...new Set(list.map((x) => x.trim()).filter(Boolean))];
+
+const expiryOf = (e: Entry) => (e.times.expires && e.times.expiryTime ? e.times.expiryTime.getTime() : null);
+
 /** Writes changed fields, keeping the old version in the entry's history. Returns false if nothing changed. */
-export function update(db: Db, e: Entry, values: Partial<Fields>, isNew = false): boolean {
+export function update(db: Db, e: Entry, values: Partial<Fields>, isNew = false, more: More = {}): boolean {
     const changed = Object.entries(values).filter(([k, v]) => field(e, k) !== v);
-    if (!changed.length) return false;
+    const list = more.extras?.map((x) => ({ ...x, name: x.name.trim() }));
+    if (list && badExtras(list)) throw new VaultError('field-name');
+    const newExtras = !!list && JSON.stringify(list) !== JSON.stringify(extras(e));
+    const newFiles = !!more.files && !sameFiles(more.files, e.binaries);
+    const tags = more.tags && cleanTags(more.tags);
+    const newTags = !!tags && tags.join('\n') !== e.tags.join('\n');
+    const newColor = more.color !== undefined && more.color !== (e.bgColor ?? '');
+    const newExpiry = more.expires !== undefined && (more.expires?.getTime() ?? null) !== expiryOf(e);
+    if (!changed.length && !newExtras && !newFiles && !newTags && !newColor && !newExpiry) return false;
     if (!isNew) e.pushHistory();
     for (const [k, v] of changed) {
         const secret =
@@ -337,14 +421,57 @@ export function update(db: Db, e: Entry, values: Partial<Fields>, isNew = false)
         if (k === 'otp' && !v) e.fields.delete(k);
         else e.fields.set(k, secret ? K.ProtectedValue.fromString(v) : v);
     }
+    if (newExtras) {
+        for (const k of [...e.fields.keys()]) if (isExtra(k)) e.fields.delete(k);
+        for (const x of list!) e.fields.set(x.name, x.secret ? K.ProtectedValue.fromString(x.value) : x.value);
+    }
+    if (newFiles) e.binaries = new Map(more.files);
+    if (newTags) e.tags = tags!;
+    if (newColor) e.bgColor = more.color || undefined;
+    if (newExpiry) {
+        e.times.expires = !!more.expires;
+        e.times.expiryTime = more.expires ?? undefined;
+    }
     e.times.update();
     return true;
 }
 
-export function add(db: Db, groupId: string | undefined, values: Partial<Fields>): Entry {
+export function add(db: Db, groupId: string | undefined, values: Partial<Fields>, more: More = {}): Entry {
     const e = db.createEntry((groupId && db.getGroup(groupId)) || db.getDefaultGroup());
-    update(db, e, values, true);
+    update(db, e, values, true, more);
     return e;
+}
+
+/**
+ * Adds imported logins under a new top-level group, with a subgroup for each group or folder they name.
+ * Returns how many were added.
+ */
+export function importLogins(db: Db, groupName: string, list: { values: Partial<Fields>; group: string; extras: Extra[] }[]): number {
+    const top = db.createGroup(db.getDefaultGroup(), groupName);
+    const subs = new Map<string, K.KdbxGroup>();
+    for (const x of list) {
+        let g = top;
+        if (x.group) {
+            if (!subs.has(x.group)) subs.set(x.group, db.createGroup(top, x.group));
+            g = subs.get(x.group)!;
+        }
+        // Names that clash with each other or with known fields are left out rather than failing the whole import.
+        const extras = x.extras.filter((y, i) => !badExtras([y]) && x.extras.findIndex((z) => z.name === y.name) === i);
+        add(db, g.uuid.id, x.values, { extras });
+    }
+    return list.length;
+}
+
+/** A new login in the same group with the same fields, attachments, tags and colour, but no history. */
+export function duplicate(db: Db, e: Entry, title: string): Entry {
+    const copy = db.createEntry(e.parentGroup ?? db.getDefaultGroup());
+    const { uuid, times } = copy;
+    copy.copyFrom(e);
+    copy.uuid = uuid;
+    copy.times = times;
+    const old = e.fields.get('Title');
+    copy.fields.set('Title', old instanceof K.ProtectedValue ? K.ProtectedValue.fromString(title) : title);
+    return copy;
 }
 
 export function moveTo(db: Db, e: Entry, groupId: string) {
@@ -431,11 +558,16 @@ export interface GenOptions {
 const SETS = { letters: 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', digits: '23456789', symbols: '!@#$%^&*-_=+?' };
 
 function randomBelow(n: number): number {
-    const b = new Uint8Array(1);
-    const limit = 256 - (256 % n);
+    const b = new Uint32Array(1);
+    const limit = 2 ** 32 - (2 ** 32 % n);
     do crypto.getRandomValues(b);
     while (b[0] >= limit);
     return b[0] % n;
+}
+
+/** Words picked at random from `list`, joined with dashes. With 7772 words, each adds almost 13 bits. */
+export function passphrase(count: number, list: string[]): string {
+    return Array.from({ length: count }, () => list[randomBelow(list.length)]).join('-');
 }
 
 export function generate(o: GenOptions): string {

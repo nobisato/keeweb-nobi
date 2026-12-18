@@ -44,6 +44,10 @@ pub struct Settings {
     pub lock_minutes: u32,
     pub clipboard_seconds: u32,
     pub lock_with_screen: bool,
+    /// "name", "modified" or "created".
+    pub sort: String,
+    /// Logins pinned to the top on this device. KeePass has no field for this.
+    pub pinned: Vec<String>,
 }
 
 impl Default for Settings {
@@ -54,6 +58,8 @@ impl Default for Settings {
             lock_minutes: 5,
             clipboard_seconds: 30,
             lock_with_screen: true,
+            sort: "name".into(),
+            pinned: Vec::new(),
         }
     }
 }

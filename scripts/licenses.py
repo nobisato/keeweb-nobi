@@ -30,7 +30,7 @@ for i in sorted(seen - {meta['resolve']['root']}, key=lambda i: packages[i]['nam
     add(f"{p['name']} {p['version']}", pathlib.Path(p['manifest_path']).parent, p['license'] or 'see text')
 
 # xmldom is replaced by the web view's own parser and does not ship.
-for name in ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', '@tauri-apps/api', 'kdbxweb', 'fflate', 'preact']:
+for name in ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', '@tauri-apps/api', 'kdbxweb', 'fflate', 'jsqr', 'preact']:
     folder = root / 'node_modules' / name
     p = json.loads((folder / 'package.json').read_text())
     add(f"{name} {p['version']}", folder, p['license'])
@@ -56,8 +56,15 @@ for name, version in sorted(java.items()):
         print('check by hand:', name, version)
     found.setdefault('\n\n'.join([*notices, apache]), []).append(f'{name} {version} (Apache-2.0)')
 
+# Not software, but shipped: the words for passphrases (src/assets/words.txt, without the four with a dash).
+found.setdefault(
+    'Copyright Electronic Frontier Foundation. Licensed under the Creative Commons Attribution 3.0 United States\n'
+    'licence, https://creativecommons.org/licenses/by/3.0/us/. Source: https://www.eff.org/dice',
+    [],
+).append('EFF Large Wordlist for Passphrases (CC-BY-3.0-US)')
+
 line = '=' * 80
 out = ['KeeWeb Nobi contains the following software, under these licences.']
 out += [f"{line}\n{chr(10).join(names)}\n{line}\n\n{text}" for text, names in found.items()]
 (root / 'THIRD-PARTY-LICENSES.txt').write_text('\n\n'.join(out) + '\n')
-print(len(seen) + 5 + len(java), 'packages,', sum(t.startswith('No licence file') for t in found), 'kinds without a licence file')
+print(len(seen) + 7 + len(java), 'packages,', sum(t.startswith('No licence file') for t in found), 'kinds without a licence file')

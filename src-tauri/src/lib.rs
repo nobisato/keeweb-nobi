@@ -193,10 +193,21 @@ async fn vault_export(handle: AppHandle, name: String, data: String) -> Res<bool
 #[tauri::command]
 async fn key_file_save(handle: AppHandle, name: String, data: String) -> Res<bool> {
     let data = STANDARD.decode(data).map_err(text)?;
-    if data.len() > 1024 * 1024 {
-        return Err("key-file-too-large".into());
+    if data.len() > KEY_FILE_MAX {
+        return Err("file-too-large".into());
     }
     Ok(blocking(move || platform::create_file(&handle, &name, "keyx", &data)).await?.is_some())
+}
+
+const KEY_FILE_MAX: usize = 1024 * 1024;
+/// Every attachment makes each save and sync of the vault bigger.
+const ATTACHMENT_MAX: usize = 10 * 1024 * 1024;
+
+/// Saves an attachment where the person chooses. Returns false if they changed their mind.
+#[tauri::command]
+async fn file_save(handle: AppHandle, name: String, data: String) -> Res<bool> {
+    let data = STANDARD.decode(data).map_err(text)?;
+    Ok(blocking(move || platform::create_file(&handle, &name, "", &data)).await?.is_some())
 }
 
 /// Removes the vault from the list. The vault file itself stays where it is, unless only this app can reach it.
@@ -374,7 +385,14 @@ struct KeyFile {
 
 #[tauri::command]
 async fn key_file_pick(handle: AppHandle) -> Res<Option<KeyFile>> {
-    let picked = blocking(move || platform::pick_key_file(&handle)).await?;
+    let picked = blocking(move || platform::pick_file(&handle, KEY_FILE_MAX)).await?;
+    Ok(picked.map(|(name, data)| KeyFile { name, data: STANDARD.encode(data) }))
+}
+
+/// Picks a file to attach to a login.
+#[tauri::command]
+async fn file_pick(handle: AppHandle) -> Res<Option<KeyFile>> {
+    let picked = blocking(move || platform::pick_file(&handle, ATTACHMENT_MAX)).await?;
     Ok(picked.map(|(name, data)| KeyFile { name, data: STANDARD.encode(data) }))
 }
 
@@ -581,7 +599,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             vaults, vault_pick, vault_create, vault_export, vault_forget, vault_read, vault_rev, vault_write, vault_stash,
-            vault_set_aside, key_file_pick, key_file_save, argon2, cloud_status, cloud_connect, cloud_cancel, cloud_disconnect, onedrive_list, onedrive_add,
+            vault_set_aside, key_file_pick, key_file_save, file_pick, file_save, argon2, cloud_status, cloud_connect, cloud_cancel, cloud_disconnect, onedrive_list, onedrive_add,
             copy, settings, settings_save, open_url, busy,
             #[cfg(target_os = "android")] platform::insets,
             #[cfg(target_os = "android")] platform::bars,

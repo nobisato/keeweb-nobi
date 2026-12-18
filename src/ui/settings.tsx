@@ -2,8 +2,9 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type CloudStatus, type Finger, type Provider, type Settings } from '../api';
 import { codeOf, type Session } from '../core/session';
-import { keyOf, newKeyFile, toB64 } from '../core/vault';
-import { errorText, t } from '../i18n';
+import { importRows, parseCsv } from '../core/csv';
+import { fromB64, importLogins, keyOf, newKeyFile, toB64 } from '../core/vault';
+import { date, errorText, t } from '../i18n';
 import { phone } from '../phone';
 import { ask, Bar, Dialog, Icon, Switch, type IconName } from './parts';
 import { NewPassword } from './unlock';
@@ -55,6 +56,21 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
             p.toast(errorText(codeOf(e)));
         } finally {
             setBusy(false);
+        }
+    };
+
+    const importCsv = async () => {
+        try {
+            const f = await api.pickFile();
+            if (!f) return;
+            const list = importRows(parseCsv(new TextDecoder().decode(fromB64(f.data))));
+            if (!list.length) return p.toast(t('csvEmpty'));
+            if (!(await ask(t('askImport', list.length), t('askImportText'), t('import')))) return;
+            importLogins(p.session.db, t('importedGroup', date(new Date())), list);
+            await p.session.save();
+            p.toast(t('imported', list.length));
+        } catch (e) {
+            p.toast(errorText(codeOf(e)));
         }
     };
 
@@ -110,6 +126,9 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
                     ))}
                     <Line n="file" color="#7c7c85" title={t('saveCopy')} note={t('backupNote')}>
                         <button type="button" class="sec" onClick={p.onCopy}>{t('save')}</button>
+                    </Line>
+                    <Line n="plus" color="#1f8f43" title={t('importCsv')} note={t('importNote')}>
+                        <button type="button" class="sec" onClick={importCsv}>{t('import')}</button>
                     </Line>
                 </div>
                 <h3>{t('security')}</h3>

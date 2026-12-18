@@ -104,6 +104,8 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 .side > button.d1 { padding-left: 24px; } .side > button.d2 { padding-left: 40px; } .side > button.d3 { padding-left: 56px; }
 .side > button[aria-current='true'] { background: var(--press); }
 .side > button[aria-current='true'] b { font-weight: 600; }
+.side > button.another { color: var(--soft); margin-bottom: 10px; } .side > button.another > svg { color: var(--soft); }
+.menu small { margin-left: auto; font-size: 12px; opacity: .75; }
 .gap { flex: 1; min-height: 12px; }
 
 .vault { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
@@ -132,6 +134,20 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 .row b, .row small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row b { font-weight: 600; } .row small { font-size: 12.5px; color: var(--soft); }
 .row > svg { color: var(--bad); }
+.row .pinned { color: var(--soft); display: grid; } .row .pinned svg { width: 15px; height: 15px; }
+.row[aria-current='true'] .pinned { color: #ffffffd9; }
+.list select.sort { margin: 0 12px 4px; align-self: flex-start; height: 26px; font-size: 12.5px; box-shadow: none; background-color: transparent; color: var(--soft); padding-left: 11px; }
+.bar .ib.on { color: var(--ac); }
+.tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.tags span { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--fill); color: var(--soft); }
+.swatches { display: flex; gap: 8px; padding: 4px 0; }
+.swatches button { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line); }
+.swatches button:not([style]) { background: linear-gradient(135deg, transparent 45%, var(--soft) 45% 55%, transparent 55%); }
+.swatches button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ac); }
+.scan video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; background: #000; display: block; margin: 4px 0 10px; }
+.seg { display: flex; padding: 3px; border-radius: 99px; background: var(--fill); margin-bottom: 12px; }
+.seg button { flex: 1; height: 28px; border-radius: 99px; font-weight: 500; color: var(--soft); }
+.seg button[aria-checked='true'] { background: var(--key); box-shadow: var(--lift); color: var(--ink); }
 .row[aria-current='true'] { background: linear-gradient(#ffffff2e, #ffffff00 60%) var(--ac); color: #fff; box-shadow: inset 1px 1px 0 #ffffff80, inset -1px -1px 0 #ffffff40, 0 4px 14px #0a66e840; }
 .row[aria-current='true'] :is(small, svg) { color: #fff; }
 .tile { width: 33px; height: 33px; border-radius: 10px; display: grid; place-items: center; flex: none; font-weight: 600; font-size: 16px; color: #fff; background: linear-gradient(hsl(var(--h) 58% 50%), hsl(var(--h) 62% 37%)); box-shadow: inset 1px 1px 0 #ffffff73, inset -1px -1px 0 #ffffff33; }
@@ -164,6 +180,11 @@ select { appearance: none; border: 0; border-radius: 99px; height: 30px; padding
 select option { background: light-dark(#fff, #29324a); color: var(--ink); }
 .pw i { font-style: normal; color: var(--acc); } .pw u { text-decoration: none; color: var(--bad); }
 .f .otp { font-size: 19px; letter-spacing: .04em; color: var(--ink); }
+.f.x input.l { flex: 0 1 38%; min-width: 0; text-align: left; }
+.chk { display: flex; align-items: center; gap: 5px; padding: 0 6px; font-size: 12.5px; color: var(--soft); }
+.card > p.f { min-height: 0; padding: 2px 14px 10px; }
+.f .link { display: inline-flex; align-items: center; gap: 6px; }
+.f .link svg { width: 17px; height: 17px; }
 .ring { width: 24px; height: 24px; transform: rotate(-90deg); flex: none; margin: 0 4px 0 2px; }
 .ring circle { fill: none; stroke-width: 4; stroke: var(--line); } .ring circle + circle { stroke: var(--acc); }
 .str { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--soft); margin-top: 2px; }

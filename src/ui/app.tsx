@@ -15,12 +15,18 @@ const REFRESH_MS = 60_000;
 
 export function App({ initial }: { initial: Settings }) {
     const [settings, setSettings] = useState(initial);
-    const [open, setOpen] = useState<{ session: Session; info: VaultInfo } | null>(null);
+    /** Unlocked vaults. All of them lock together. */
+    const [opened, setOpened] = useState<{ session: Session; info: VaultInfo }[]>([]);
+    const [current, setCurrent] = useState('');
+    /** The lock screen is shown to open one more vault. */
+    const [adding, setAdding] = useState(false);
+    const open = adding ? null : opened.find((o) => o.info.id === current) ?? null;
     const [toast, setToast] = useState<{ text: string; until: number; counts: boolean } | null>(null);
     const [, tick] = useReducer((n: number) => n + 1, 0);
     const commit = useRef<(() => void) | null>(null);
     const lastUse = useRef(Date.now());
-    const last = useRef<Session | null>(null);
+    /** Open vaults, and locked ones that are still saving. */
+    const last = useRef<Session[]>([]);
     /** Locked with the button, so the lock screen does not ask for a fingerprint right away. */
     const quiet = useRef(false);
 
@@ -38,12 +44,14 @@ export function App({ initial }: { initial: Settings }) {
         // Keeps what was being typed; the session finishes saving by itself.
         commit.current?.();
         stopAsking();
-        setOpen(null);
-        // Then the open vault leaves memory, unless it holds changes that could not be kept anywhere else.
-        const s = last.current;
-        s?.idle().then(() => {
-            if (last.current === s && s.error !== 'not-kept') last.current = null;
-        });
+        setOpened([]);
+        setAdding(false);
+        // Then the open vaults leave memory, unless they hold changes that could not be kept anywhere else.
+        for (const s of last.current) {
+            s.idle().then(() => {
+                if (s.error !== 'not-kept') last.current = last.current.filter((x) => x !== s);
+            });
+        }
     };
     const lockRef = useRef(lock);
     lockRef.current = lock;
@@ -86,6 +94,7 @@ export function App({ initial }: { initial: Settings }) {
         dark.addEventListener('change', paint);
         return () => dark.removeEventListener('change', paint);
     }, [!open, settings.theme]);
+    const others = opened.map((o) => o.info);
 
     const copy = async (value: string, secret: boolean) => {
         try {
@@ -102,6 +111,7 @@ export function App({ initial }: { initial: Settings }) {
             {open ? (
                 <Main
                     key={open.info.id} session={open.session} info={open.info} settings={settings} commit={commit} copy={copy} say={say}
+                    vaults={others} onSwitch={setCurrent} onAddVault={() => setAdding(true)}
                     onLock={() => { quiet.current = true; lock(); }}
                     onSettings={(s) => {
                         setSettings(s);
@@ -110,19 +120,26 @@ export function App({ initial }: { initial: Settings }) {
                 />
             ) : (
                 <Unlock
-                    quiet={quiet.current}
+                    quiet={quiet.current || adding}
+                    open={opened.map((o) => o.info.id)}
+                    onSwitch={(id) => { setCurrent(id); setAdding(false); }}
+                    onCancel={adding ? () => setAdding(false) : undefined}
                     settled={async () => {
-                        const s = last.current;
-                        await s?.idle();
-                        if (s?.error !== 'not-kept') return;
-                        await s.refresh();
-                        if (s.error === 'not-kept') throw new V.VaultError('not-kept');
+                        for (const s of last.current) {
+                            await s.idle();
+                            if (s.error !== 'not-kept') continue;
+                            await s.refresh();
+                            if (s.error === 'not-kept') throw new V.VaultError('not-kept');
+                        }
                     }}
                     onOpen={(session, info) => {
                         lastUse.current = Date.now();
-                        last.current = session;
+                        // A vault that is still saving after a lock is replaced by the one just opened.
+                        last.current = [...last.current.filter((s) => s.id !== info.id), session];
                         quiet.current = false;
-                        setOpen({ session, info });
+                        setOpened((list) => [...list.filter((o) => o.info.id !== info.id), { session, info }]);
+                        setCurrent(info.id);
+                        setAdding(false);
                     }}
                 />
             )}
@@ -145,13 +162,17 @@ interface MainProps {
     commit: { current: (() => void) | null };
     copy: (value: string, secret: boolean) => void;
     say: (m: string) => void;
+    /** All open vaults, this one included. */
+    vaults: VaultInfo[];
+    onSwitch: (id: string) => void;
+    onAddVault: () => void;
     onLock: () => void;
     onSettings: (s: Settings) => void;
 }
 
 const NEW = 'new';
 
-function Main({ session, info, settings, commit, copy, say, onLock, onSettings }: MainProps) {
+function Main({ session, info, settings, commit, copy, say, vaults, onSwitch, onAddVault, onLock, onSettings }: MainProps) {
     const [page, setPage] = useState<'vault' | 'settings'>('vault');
     const [filter, setFilter] = useState('all');
     const [query, setQuery] = useState('');
@@ -175,6 +196,8 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
         const refresh = () => document.visibilityState === 'visible' && session.refresh();
         const timer = setInterval(refresh, REFRESH_MS);
         addEventListener('focus', refresh);
+        // Coming back to a vault that stayed open in the background.
+        if (Date.now() - (session.synced?.getTime() ?? 0) > REFRESH_MS) refresh();
         return () => {
             // After locking, a running save must still clear the busy flag.
             session.onChange = report;
@@ -185,10 +208,21 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
 
     const all = useMemo(() => V.items(db), [db, version]);
     const groups = useMemo(() => V.groups(db), [db, version]);
+    const tags = useMemo(() => [...new Set(all.filter((i) => !i.deleted).flatMap((i) => i.tags))].sort((x, y) => x.localeCompare(y)), [all]);
     const inFilter = (i: V.Item, f: string) =>
-        f === 'bin' ? i.deleted : !i.deleted && (f === 'all' || (f === 'weak' ? i.weak : !!groups.find((g) => g.id === f)?.ids.has(i.groupId)));
+        f === 'bin'
+            ? i.deleted
+            : !i.deleted &&
+              (f === 'all' || (f === 'weak' ? V.atRisk(i) : f.startsWith('tag:') ? i.tags.includes(f.slice(4)) : !!groups.find((g) => g.id === f)?.ids.has(i.groupId)));
     const words = V.fold(query).split(/\s+/).filter(Boolean);
-    const shown = all.filter((i) => inFilter(i, filter) && words.every((w) => i.search.includes(w)));
+    const pinned = new Set(settings.pinned);
+    const byDate = settings.sort === 'name' ? null : settings.sort;
+    const shown = all
+        .filter((i) => inFilter(i, filter) && words.every((w) => i.search.includes(w)))
+        // Pinned first, then by the chosen order. Items come sorted by name already.
+        .sort((x, y) => +pinned.has(y.id) - +pinned.has(x.id) || (byDate ? y[byDate] - x[byDate] : 0));
+    const pin = (id: string) =>
+        onSettings({ ...settings, pinned: pinned.has(id) ? settings.pinned.filter((x) => x !== id) : [...settings.pinned, id] });
     const blank = useMemo(() => (selected === NEW ? blankItem(db, filter) : null), [selected]);
     const held = useRef<V.Item | null>(null);
     // A form stays open even if its login was deleted on another device meanwhile.
@@ -222,15 +256,15 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
         session.save().then(() => done && session.status === 'saved' && say(done));
     };
 
-    const saveDraft = ({ values, groupId }: Draft) => {
+    const saveDraft = ({ values, groupId, ...more }: Draft) => {
         setEditing(false);
         change(() => {
             if (selected === NEW) {
-                const e = V.add(db, groupId, { ...values, Title: values.Title?.trim() || t('untitled') });
+                const e = V.add(db, groupId, { ...values, Title: values.Title?.trim() || t('untitled') }, more);
                 select(e.uuid.id);
             } else {
                 const e = item!.entry;
-                V.update(db, e, values);
+                V.update(db, e, values, false, more);
                 if (!all.some((i) => i.id === e.uuid.id)) V.revive(db, e);
                 if (groupId) V.moveTo(db, e, groupId);
             }
@@ -240,7 +274,19 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
     useEffect(() => {
         const key = (e: KeyboardEvent) => {
             if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-            const run = { k: () => setDialog('find'), l: onLock, n: add, f: () => { setPage('vault'); search.current?.focus(); } }[e.key.toLowerCase()];
+            // Copying with Ctrl+C and Ctrl+B, as in KeeWeb, but never instead of copying selected text or a field.
+            const free = item && !editing && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !getSelection()?.toString();
+            const copyField = (name: string, secret: boolean) => () => {
+                const value = V.field(item!.entry, name);
+                if (value) copy(value, secret);
+            };
+            const run = {
+                k: () => setDialog('find'),
+                l: onLock,
+                n: add,
+                f: () => { setPage('vault'); search.current?.focus(); },
+                ...(free && page === 'vault' ? { c: copyField('Password', true), b: copyField('UserName', false) } : {})
+            }[e.key.toLowerCase()];
             if (run) {
                 e.preventDefault();
                 run();
@@ -278,7 +324,7 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
         </button>
     );
     const group = groups.find((g) => g.id === filter);
-    const titles: Record<string, string> = { all: t('allItems'), weak: t('weakPasswords'), bin: t('bin') };
+    const titles: Record<string, string> = { all: t('allItems'), weak: t('atRiskTitle'), bin: t('bin') };
     const cloud = info.kind !== 'file';
     const status = {
         saved: cloud ? t('stSynced', time(session.synced)) : t('stSaved'),
@@ -313,9 +359,15 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                         </button>
                     )}
                 </div>
+                {vaults.filter((v) => v.id !== info.id).map((v) => (
+                    <button type="button" key={v.id} class="vault-other" title={`${t('openVaults')}: ${v.place}`} onClick={() => closing(() => onSwitch(v.id))}>
+                        <Icon n={v.kind === 'file' ? 'file' : 'cloud'} /><b>{v.name}</b>
+                    </button>
+                ))}
+                <button type="button" class="another" onClick={() => closing(onAddVault)}><Icon n="plus" /><b>{t('openAnother')}</b></button>
                 <div class="tiles">
                     {tile('all', 'key', '#0a66e8', t('all'), t('allItems'))}
-                    {tile('weak', 'alert', '#d93a30', t('weak'), t('weakPasswords'))}
+                    {tile('weak', 'alert', '#d93a30', t('atRisk'), t('atRiskTitle'))}
                     {tile('bin', 'trash', '#74747d', t('binShort'), t('bin'))}
                     <button type="button" title={t('generator')} aria-label={t('generator')} onClick={() => setDialog('generator')}>
                         <em style={{ '--c': '#1f8f43' }}><Icon n="dice" /></em><span /><b>{t('genShort')}</b>
@@ -325,6 +377,12 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                 {groups.map((g) => (
                     <button type="button" key={g.id} class={g.depth ? `d${Math.min(g.depth, 3)}` : ''} aria-current={page === 'vault' && filter === g.id} onClick={() => go(g.id)}>
                         <Icon n="folder" /><b>{g.name}</b><span>{count(g.id) || ''}</span>
+                    </button>
+                ))}
+                {tags.length > 0 && <h3>{t('tags')}</h3>}
+                {tags.map((x) => (
+                    <button type="button" key={x} aria-current={page === 'vault' && filter === `tag:${x}`} onClick={() => go(`tag:${x}`)}>
+                        <Icon n="tag" /><b>{x}</b><span>{count(`tag:${x}`) || ''}</span>
                     </button>
                 ))}
                 <div class="gap" />
@@ -340,7 +398,7 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                             <Bar>
                                 <IconButton n="menu" label={t('groups')} onClick={() => setMenu(true)} cls="to-side" />
                                 <div>
-                                    <b>{titles[filter] ?? group?.name}</b>
+                                    <b>{titles[filter] ?? group?.name ?? filter.slice(4)}</b>
                                     <small>{shown.length === 1 ? t('item1') : t('items', shown.length)}<span class={`status ${session.status}`}>{status}</span></small>
                                 </div>
                                 {group && <IconButton n="edit" label={t('editGroup')} onClick={() => setDialog('editGroup')} />}
@@ -351,6 +409,11 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                                 <input ref={search} value={query} placeholder={t('search')} aria-label={t('search')} onInput={(e) => setQuery(e.currentTarget.value)} spellcheck={false} />
                                 <kbd>Ctrl K</kbd>
                             </label>
+                            <select class="sort" aria-label={t('sortBy')} value={settings.sort} onChange={(e) => onSettings({ ...settings, sort: e.currentTarget.value as typeof settings.sort })}>
+                                {(['name', 'modified', 'created'] as const).map((s) => (
+                                    <option key={s} value={s}>{`${t('sortBy')}: ${t(({ name: 'sortName', modified: 'sortModified', created: 'sortCreated' } as const)[s])}`}</option>
+                                ))}
+                            </select>
                             {session.status === 'failed' && (
                                 <div class="alert" role="alert">
                                     <p>{errorText(session.error)}</p>
@@ -359,7 +422,7 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                                 </div>
                             )}
                             <div class="rows">
-                                {shown.map((i) => <Row key={i.id} item={i} current={i.id === selected} onClick={() => closing(() => show(i.id))} />)}
+                                {shown.map((i) => <Row key={i.id} item={i} current={i.id === selected} pinned={pinned.has(i.id)} onClick={() => closing(() => show(i.id))} />)}
                                 {!shown.length && <p class="none">{t(all.length ? 'noMatch' : 'empty')}</p>}
                             </div>
                         </div>
@@ -367,7 +430,15 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
                             {item ? (
                                 <Detail
                                     key={item.id + editing} db={db} item={item} isNew={selected === NEW} editing={editing} commit={commit} dirty={dirty} copy={copy}
+                                    reuses={all.filter((i) => i.reused && i.id !== item.id && !i.deleted && V.field(i.entry, 'Password') === V.field(item.entry, 'Password')).length}
+                                    pinned={pinned.has(item.id)} onPin={() => pin(item.id)}
+                                    onDuplicate={() => {
+                                        let id = '';
+                                        change(() => { id = V.duplicate(db, V.findEntry(db, item.id), t('copyName', item.title || t('untitled'))).uuid.id; }, t('duplicated'));
+                                        if (id) show(id);
+                                    }}
                                     openUrl={(u) => api.openUrl(u).catch((e) => say(errorText(codeOf(e))))}
+                                    saveFile={(name, a) => api.saveFile(name, V.toB64(V.attachmentData(a))).then((done) => done && say(t('fileSaved')), (e) => say(errorText(codeOf(e))))}
                                     onEdit={(on) => (on ? setEditing(true) : closing(() => (selected === NEW ? show(null) : setEditing(false))))}
                                     onSave={saveDraft}
                                     onTrash={() => { const { id } = item; const final = V.isFinal(db, item); show(null); change(() => V.trash(db, V.findEntry(db, id), final), final ? undefined : t('movedToBin')); }}
@@ -416,6 +487,8 @@ function Main({ session, info, settings, commit, copy, say, onLock, onSettings }
 function blankItem(db: V.Db, filter: string): V.Item {
     const scratch = V.create(V.credentials(''), '');
     const entry = V.add(scratch, undefined, { Password: V.generate({ length: 20, digits: true, symbols: true }) });
-    const groupId = (['all', 'weak', 'bin'].includes(filter) ? undefined : db.getGroup(filter)?.uuid.id) ?? db.getDefaultGroup().uuid.id;
-    return { id: NEW, title: '', user: '', url: '', groupId, groupName: '', deleted: false, weak: false, search: '', entry };
+    const groupId = (['all', 'weak', 'bin'].includes(filter) || filter.startsWith('tag:') ? undefined : db.getGroup(filter)?.uuid.id) ?? db.getDefaultGroup().uuid.id;
+    const tags = filter.startsWith('tag:') ? [filter.slice(4)] : [];
+    entry.tags = tags;
+    return { id: NEW, title: '', user: '', url: '', groupId, groupName: '', deleted: false, weak: false, reused: false, expired: false, tags, created: 0, modified: 0, search: '', entry };
 }

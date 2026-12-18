@@ -1,7 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { fold, generate, strength, type Item } from '../core/vault';
+import { atRisk, fold, generate, passphrase, strength, type Item } from '../core/vault';
 import { t } from '../i18n';
 import { useBack } from '../phone';
 
@@ -30,7 +30,12 @@ const paths = {
     file: 'M6 3.500h8l4 4v13H6zM14 3.500v4h4',
     close: 'M6 6l12 12M18 6 6 18',
     finger: 'M6 18c.9-1.700 1.300-3.700 1.300-6a4.700 4.700 0 0 1 9.400 0c0 2.400-.2 4.400-.8 6.300M12 12c0 3.400-.6 6.200-2 8.600M4 15c.2-1 .3-1.900.3-3a7.700 7.700 0 0 1 11.500-6.700M18.300 7.600a7.700 7.700 0 0 1 1.400 4.400c0 1.500-.1 2.900-.3 4.200M13.600 20.500c.4-.8.6-1.500.8-2.300',
-    menu: 'M4 7h16M4 12h16M4 17h16'
+    menu: 'M4 7h16M4 12h16M4 17h16',
+    qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h2',
+    pin: 'M9 4h6M10 4v5l-3 4h10l-3-4V4M12 13v7',
+    tag: 'M4 4h7l9 9-7 7-9-9zM8 8v.01',
+    dup: 'M8 8h11v11H8zM5 16V5h11',
+    camera: 'M4 8.500A1.500 1.500 0 0 1 5.500 7H8l1.500-2h5L16 7h2.500A1.500 1.500 0 0 1 20 8.500v9a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500zM9 13a3 3 0 1 0 6 0 3 3 0 1 0-6 0'
 };
 export type IconName = keyof typeof paths;
 
@@ -86,11 +91,11 @@ export const Switch = (p: { label: string; on: boolean; onChange: (on: boolean) 
     <button type="button" class="tg" role="switch" aria-checked={p.on} aria-label={p.label} onClick={() => p.onChange(!p.on)} />
 );
 
-export function Tile({ title }: { title: string }) {
+export function Tile({ title, color }: { title: string; color?: string }) {
     let h = 0;
     for (const c of title) h = (h * 31 + c.codePointAt(0)!) % 360;
     return (
-        <div class="tile" style={{ '--h': h }} aria-hidden="true">
+        <div class="tile" style={color ? { background: color } : { '--h': h }} aria-hidden="true">
             {([...title.trim()][0] ?? '?').toUpperCase()}
         </div>
     );
@@ -113,15 +118,16 @@ export function Strength({ value }: { value: string }) {
     );
 }
 
-export function Row({ item, current, onClick }: { item: Item; current: boolean; onClick: () => void }) {
+export function Row({ item, current, pinned, onClick }: { item: Item; current: boolean; pinned?: boolean; onClick: () => void }) {
     return (
         <button type="button" class="row" aria-current={current} onClick={onClick}>
-            <Tile title={item.title} />
+            <Tile title={item.title} color={item.color} />
             <div>
                 <b>{item.title || t('untitled')}</b>
                 <small>{item.user || t('noUser')}</small>
             </div>
-            {item.weak && <Icon n="alert" />}
+            {pinned && <span class="pinned" title={t('pin')}><Icon n="pin" /></span>}
+            {atRisk(item) && <Icon n="alert" />}
         </button>
     );
 }
@@ -195,28 +201,49 @@ function outside(el: HTMLElement, e: MouseEvent) {
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
 }
 
+let wordList: string[] | null = null;
+
 export function Generator(p: { onClose: () => void; onCopy: (password: string) => void }) {
-    const [o, set] = useState({ length: 20, digits: true, symbols: true });
+    const [o, set] = useState({ length: 20, digits: true, symbols: true, words: 0 });
     const [round, again] = useState(0);
-    const value = useMemo(() => generate(o), [o, round]);
+    const [, loaded] = useState(false);
+    useEffect(() => {
+        if (o.words && !wordList) import('../assets/words.txt?raw').then((m) => { wordList = m.default.trim().split('\n'); loaded(true); });
+    }, [o.words]);
+    const value = useMemo(() => (o.words ? (wordList ? passphrase(o.words, wordList) : '') : generate(o)), [o, round, wordList]);
     return (
         <Dialog label={t('generator')} onClose={p.onClose}>
             <h2>{t('generator')}</h2>
+            <div class="seg" role="radiogroup" aria-label={t('generator')}>
+                {([[0, 'password'], [5, 'passphrase']] as const).map(([w, k]) => (
+                    <button type="button" key={k} role="radio" aria-checked={!o.words === !w} onClick={() => set({ ...o, words: w })}>{t(k)}</button>
+                ))}
+            </div>
             <div class="out">
                 <Password value={value} />
             </div>
             <Strength value={value} />
-            <label class="opt">
-                {t('length')}
-                <input type="range" min={8} max={64} value={o.length} onInput={(e) => set({ ...o, length: +e.currentTarget.value })} />
-                <b>{o.length}</b>
-            </label>
-            {(['digits', 'symbols'] as const).map((k) => (
-                <div class="opt" key={k}>
-                    {t(k)}
-                    <Switch label={t(k)} on={o[k]} onChange={(on) => set({ ...o, [k]: on })} />
-                </div>
-            ))}
+            {o.words ? (
+                <label class="opt">
+                    {t('words')}
+                    <input type="range" min={3} max={10} value={o.words} onInput={(e) => set({ ...o, words: +e.currentTarget.value })} />
+                    <b>{o.words}</b>
+                </label>
+            ) : (
+                <>
+                    <label class="opt">
+                        {t('length')}
+                        <input type="range" min={8} max={64} value={o.length} onInput={(e) => set({ ...o, length: +e.currentTarget.value })} />
+                        <b>{o.length}</b>
+                    </label>
+                    {(['digits', 'symbols'] as const).map((k) => (
+                        <div class="opt" key={k}>
+                            {t(k)}
+                            <Switch label={t(k)} on={o[k]} onChange={(on) => set({ ...o, [k]: on })} />
+                        </div>
+                    ))}
+                </>
+            )}
             <div class="btns">
                 <button type="button" class="sec" onClick={() => again(round + 1)}>{t('regenerate')}</button>
                 <button type="button" class="pri" onClick={() => p.onCopy(value)}>{t('copyPassword')}</button>

@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import * as K from 'kdbxweb';
 import * as V from '../src/core/vault';
 import { base32, code, ofEntry, parse } from '../src/core/otp';
+import { importRows, parseCsv } from '../src/core/csv';
 import { Session, type Backend } from '../src/core/session';
 
 const useArgon2 = () =>
@@ -585,6 +586,122 @@ describe('hostile files', () => {
         const start = performance.now();
         K.XmlUtils.parse(`<a>${'>'.repeat(200_000)}\t</a>`);
         expect(performance.now() - start).toBeLessThan(2000);
+    });
+});
+
+describe('extra fields and attachments', () => {
+    it('are added, changed and removed, with the old version kept', async () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'bank' }, { extras: [{ name: ' PIN ', value: '4321', secret: true }, { name: 'Question', value: 'cat', secret: false }] });
+        const pdf = await V.newAttachment(db, new TextEncoder().encode('%PDF'));
+        expect(V.update(db, e, {}, false, { files: new Map([['scan.pdf', pdf]]) })).toBe(true);
+        expect(V.update(db, e, {}, false, { extras: V.extras(e), files: new Map(e.binaries) })).toBe(false);
+        let r = V.items(await V.load(await V.serialize(db), cred()))[0].entry;
+        expect(V.extras(r)).toEqual([{ name: 'PIN', value: '4321', secret: true }, { name: 'Question', value: 'cat', secret: false }]);
+        expect(new TextDecoder().decode(V.attachmentData(r.binaries.get('scan.pdf')!))).toBe('%PDF');
+        expect(V.attachmentSize(r.binaries.get('scan.pdf')!)).toBe(4);
+        V.update(db, e, {}, false, { extras: [{ name: 'PIN', value: '9999', secret: true }], files: new Map() });
+        r = V.items(await V.load(await V.serialize(db), cred()))[0].entry;
+        expect(V.extras(r)).toEqual([{ name: 'PIN', value: '9999', secret: true }]);
+        expect(r.binaries.size).toBe(0);
+        // Both versions were saved within the same millisecond, so their order is not checked.
+        expect(r.history.some((h) => V.extras(h).length === 2 && h.binaries.size === 1)).toBe(true);
+    });
+
+    it('need names of their own', () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'a' });
+        for (const extras of [[{ name: '', value: 'x', secret: false }], [{ name: 'Password', value: 'x', secret: false }], [{ name: 'A', value: '1', secret: false }, { name: 'A ', value: '2', secret: false }]]) {
+            expect(() => V.update(db, e, {}, false, { extras })).toThrow('field-name');
+        }
+    });
+
+    it('keep an attachment added on another device', async () => {
+        const f = await start();
+        const a = await Session.open(f, 'v', cred());
+        const b = await Session.open(f, 'v', cred());
+        V.add(b.db, undefined, { Title: 'from b' }, { files: new Map([['note.txt', await V.newAttachment(b.db, new TextEncoder().encode('hello'))]]) });
+        await b.save();
+        V.add(a.db, undefined, { Title: 'from a' });
+        await a.save();
+        const r = V.items(await V.load(V.fromB64(f.data), cred())).find((i) => i.title === 'from b')!.entry;
+        expect(new TextDecoder().decode(V.attachmentData(r.binaries.get('note.txt')!))).toBe('hello');
+    });
+});
+
+describe('the list', () => {
+    it('finds notes and shown extra fields, but not hidden ones', () => {
+        const db = make();
+        V.add(db, undefined, { Title: 'bank', Notes: 'Account 123-456' }, { extras: [{ name: 'Branch', value: 'Hà Nội', secret: false }, { name: 'PIN', value: '9876', secret: true }] });
+        const [i] = V.items(db);
+        expect(i.search).toContain('123-456');
+        expect(i.search).toContain('ha noi');
+        expect(i.search).not.toContain('9876');
+    });
+
+    it('marks reused and expired passwords, ignoring the bin', () => {
+        const db = make();
+        V.add(db, undefined, { Title: 'a', Password: 'same-pass-Word-9!' });
+        V.add(db, undefined, { Title: 'b', Password: 'same-pass-Word-9!' });
+        const c = V.add(db, undefined, { Title: 'c', Password: 'other-pass-Word-9!' }, { expires: new Date(Date.now() - 1000) });
+        V.add(db, undefined, { Title: 'd', Password: 'other-pass-Word-9!' });
+        db.meta.recycleBinEnabled = true;
+        V.trash(db, V.items(db).find((i) => i.title === 'd')!.entry);
+        const by = (title: string) => V.items(db).find((i) => i.title === title)!;
+        expect([by('a').reused, by('b').reused, by('c').reused]).toEqual([true, true, false]);
+        expect(by('c').expired && V.atRisk(by('c'))).toBe(true);
+        V.update(db, c, {}, false, { expires: null });
+        expect(by('c').expired).toBe(false);
+    });
+
+    it('keeps tags and colour, and duplicates a login without its history', async () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'mail', Password: 'one' }, { tags: [' work ', 'work', '', 'home'], color: V.COLORS[1] });
+        V.update(db, e, { Password: 'two' });
+        expect(V.update(db, e, {}, false, { tags: ['work', 'home'], color: V.COLORS[1] })).toBe(false);
+        const copy = V.duplicate(db, e, 'mail (copy)');
+        expect(copy.uuid.id).not.toBe(e.uuid.id);
+        const r = V.items(await V.load(await V.serialize(db), cred()));
+        const [a, b] = ['mail', 'mail (copy)'].map((x) => r.find((i) => i.title === x)!);
+        expect([a.tags, a.color]).toEqual([['work', 'home'], V.COLORS[1]]);
+        expect([b.tags, b.color, V.field(b.entry, 'Password'), b.entry.history.length]).toEqual([['work', 'home'], V.COLORS[1], 'two', 0]);
+        expect(a.entry.history.length).toBe(1);
+    });
+});
+
+describe('CSV import', () => {
+    it('reads quoted fields with commas, quotes and line breaks', () => {
+        expect(parseCsv('\uFEFFa,b\r\n"x, y","say ""hi""\nthere"\n\n')).toEqual([['a', 'b'], ['x, y', 'say "hi"\nthere']]);
+    });
+
+    it('understands Chrome, Firefox and Bitwarden exports', () => {
+        const chrome = importRows(parseCsv('name,url,username,password,note\nMail,https://mail.example,me,p@ss, keep spaces \n'));
+        expect(chrome[0].values).toEqual({ Title: 'Mail', URL: 'https://mail.example', UserName: 'me', Password: 'p@ss', Notes: ' keep spaces ' });
+        const firefox = importRows(parseCsv('"url","username","password","httpRealm","formActionOrigin","guid","timeCreated"\n"https://www.shop.example","a","b","","","{1}","123"\n'));
+        expect(firefox[0]).toEqual({ values: { Title: 'shop.example', URL: 'https://www.shop.example', UserName: 'a', Password: 'b' }, group: '', extras: [] });
+        const bw = importRows(parseCsv('folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\nWork,1,login,VPN,,,0,vpn.example,u,pw,JBSWY3DPEHPK3PXP\n'));
+        expect(bw[0].group).toBe('Work');
+        expect(bw[0].values.otp).toBe('JBSWY3DPEHPK3PXP');
+        expect(() => importRows(parseCsv('a,b\n1,2'))).toThrow('csv-unknown');
+    });
+
+    it('adds the logins under a new group', () => {
+        const db = make();
+        const rows = importRows(parseCsv('title,username,password,group,PIN\nA,u1,p1,,1234\nB,u2,p2,Bank,\n'));
+        expect(V.importLogins(db, 'Imported', rows)).toBe(2);
+        const list = V.items(db);
+        expect(list.map((i) => [i.title, i.groupName])).toEqual([['A', 'Imported'], ['B', 'Bank']]);
+        expect(V.extras(list[0].entry)).toEqual([{ name: 'PIN', value: '1234', secret: false }]);
+    });
+});
+
+describe('passphrases', () => {
+    it('join random words from the list', () => {
+        const list = ['alpha', 'bravo', 'charlie'];
+        const p = V.passphrase(5, list);
+        expect(p.split('-')).toHaveLength(5);
+        expect(p.split('-').every((w) => list.includes(w))).toBe(true);
+        expect(V.strength(V.passphrase(5, ['abacus', 'cobalt', 'dwindle', 'gizmo', 'lantern', 'sprout'])).level).toBe('strong');
     });
 });
 

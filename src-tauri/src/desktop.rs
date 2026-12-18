@@ -17,23 +17,26 @@ pub fn pick_vault(handle: &AppHandle) -> Res<Option<(String, PathBuf)>> {
     Ok(Some((name_of(&path), path)))
 }
 
-/// Writes a new file where the person chooses. `ext` is "kdbx" or "keyx".
+/// Writes a new file where the person chooses. `ext` is "kdbx", "keyx", or empty for any kind.
 pub fn create_file(handle: &AppHandle, name: &str, ext: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
-    let dialog = handle.dialog().file().add_filter("KeePass", &[ext]).set_file_name(name);
+    let mut dialog = handle.dialog().file().set_file_name(name);
+    if !ext.is_empty() {
+        dialog = dialog.add_filter("KeePass", &[ext]);
+    }
     let Some(p) = dialog.blocking_save_file() else { return Ok(None) };
     let mut path = p.into_path().map_err(text)?;
-    if path.extension().is_none_or(|e| e != ext) {
+    if !ext.is_empty() && path.extension().is_none_or(|e| e != ext) {
         path.as_mut_os_string().push(format!(".{ext}"));
     }
     files::write_new(&path, data).map_err(files::exists_as("exists"))?;
     Ok(Some((name_of(&path), path)))
 }
 
-pub fn pick_key_file(handle: &AppHandle) -> Res<Option<(String, Vec<u8>)>> {
+pub fn pick_file(handle: &AppHandle, max: usize) -> Res<Option<(String, Vec<u8>)>> {
     let Some(p) = handle.dialog().file().blocking_pick_file() else { return Ok(None) };
     let path = p.into_path().map_err(text)?;
-    if std::fs::metadata(&path).map_err(text)?.len() > 1024 * 1024 {
-        return Err("key-file-too-large".into());
+    if std::fs::metadata(&path).map_err(text)?.len() > max as u64 {
+        return Err("file-too-large".into());
     }
     Ok(Some((name_of(&path), std::fs::read(&path).map_err(text)?)))
 }

@@ -24,9 +24,14 @@ interface Props {
     onOpen: (s: Session, v: VaultInfo) => void;
     /** Do not ask for a fingerprint until the app is opened again. */
     quiet: boolean;
+    /** Vaults that are open already: choosing one goes back to it without unlocking. */
+    open?: string[];
+    onSwitch?: (id: string) => void;
+    /** Goes back to the open vaults, when there are any. */
+    onCancel?: () => void;
 }
 
-export function Unlock({ settled, onOpen, quiet }: Props) {
+export function Unlock({ settled, onOpen, quiet, open = [], onSwitch, onCancel }: Props) {
     const [vaults, setVaults] = useState<VaultInfo[] | null>(null);
     const [chosen, choose] = useState<VaultInfo | null>(null);
     const [cloud, setCloud] = useState<CloudStatus[]>([]);
@@ -45,7 +50,7 @@ export function Unlock({ settled, onOpen, quiet }: Props) {
     const reload = async (pick?: VaultInfo) => {
         const list = await api.vaults();
         setVaults(list);
-        choose(pick ?? list[0] ?? null);
+        choose(pick ?? list.find((v) => !open.includes(v.id)) ?? list[0] ?? null);
     };
     const locks = useRef(0);
     useEffect(() => {
@@ -169,6 +174,7 @@ export function Unlock({ settled, onOpen, quiet }: Props) {
     const usable = cloud.filter((c) => c.configured);
 
     const pick = (v: VaultInfo) => {
+        if (open.includes(v.id) && onSwitch) return onSwitch(v.id);
         choose(v);
         setError('');
         setStuck('');
@@ -201,7 +207,7 @@ export function Unlock({ settled, onOpen, quiet }: Props) {
         <div class="lock">
             <img class="wall" src={wallpaper} alt="" />
             <Bar>
-                <div />
+                {onCancel ? <button type="button" class="vaults" onClick={onCancel}>{t('back')}</button> : <div />}
                 {chosen && <button type="button" class="vaults" aria-expanded={menu} onClick={() => setMenu(!menu)}>{t('vaults')}</button>}
             </Bar>
             {menu && chosen && (
@@ -211,7 +217,7 @@ export function Unlock({ settled, onOpen, quiet }: Props) {
                         {vaults.map((v) => (
                             <div class="pair" key={v.id}>
                                 <button type="button" aria-current={v.id === chosen.id} title={v.place} onClick={act(() => pick(v))}>
-                                    <Icon n={v.kind === 'file' ? 'file' : 'cloud'} /><span>{v.name}</span>
+                                    <Icon n={open.includes(v.id) ? 'key' : v.kind === 'file' ? 'file' : 'cloud'} /><span>{v.name}</span>{open.includes(v.id) && <small>{t('isOpen')}</small>}
                                 </button>
                                 <IconButton n="close" label={`${t('forget')}: ${v.name}`} onClick={() => forget(v)} />
                             </div>

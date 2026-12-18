@@ -20,6 +20,9 @@ export interface Settings {
     lockMinutes: number;
     clipboardSeconds: number;
     lockWithScreen: boolean;
+    sort: 'name' | 'modified' | 'created';
+    /** Logins pinned to the top on this device. */
+    pinned: string[];
 }
 
 export interface CloudStatus {
@@ -60,6 +63,10 @@ export const api = {
     pickKeyFile: () => invoke<{ name: string; data: string } | null>('key_file_pick'),
     /** Returns false if no place was chosen. */
     saveKeyFile: (name: string, data: string) => invoke<boolean>('key_file_save', { name, data }),
+    /** A file to attach, up to 10 MB. */
+    pickFile: () => invoke<{ name: string; data: string } | null>('file_pick'),
+    /** Returns false if no place was chosen. */
+    saveFile: (name: string, data: string) => invoke<boolean>('file_save', { name, data }),
     argon2: (a: Record<string, string | number>) => invoke<string>('argon2', a),
     cloudStatus: () => invoke<CloudStatus[]>('cloud_status'),
     connect: (provider: Provider) => invoke<VaultInfo[]>('cloud_connect', { provider }),

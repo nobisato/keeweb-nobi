@@ -1,6 +1,19 @@
 # Changes
 
-## 0.3.0 (beta)
+## 0.4.0 (beta)
+
+- Attachments can be saved to the device, added (up to 10 MB each) and removed.
+- Extra fields, such as a PIN or a security question, can be added, changed, hidden and removed.
+- Several vaults can be open at once. The sidebar switches between them, and locking locks all of them.
+- Search also looks in notes and in extra fields that are not hidden.
+- "At risk" lists weak, reused and expired passwords.
+- Logins can have tags, a colour and an expiry date. Tags appear in the sidebar.
+- Logins can be duplicated, pinned to the top (on this device) and sorted by name, last change or date added.
+- Ctrl+C copies the password and Ctrl+B the user name of the open login, as in KeeWeb.
+- The password generator also makes passphrases from the EFF word list.
+- Logins can be imported from CSV files of Chrome, Edge, Firefox, Safari, Bitwarden, KeePassXC and others.
+- Files can be dropped on the edit form to attach them. On Android, one-time code QR codes can be scanned with the camera.
+- The one-time code secret can be filled in from a QR code picture: choose the picture, or paste a screenshot into the edit form.
 
 - Settings can add a key file to a vault, or remove it. The vault then opens only with the password and the file.
 - The password meter now rates common words, keyboard rows, years and dates as weak, and a weak master password is confirmed before use.

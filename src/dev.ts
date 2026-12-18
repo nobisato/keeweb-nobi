@@ -24,10 +24,11 @@ export async function mockBackend() {
 
     let data = V.toB64(await V.serialize(db));
     let rev = 1;
-    let settings = { language: 'en', theme: 'system', lockMinutes: 5, clipboardSeconds: 30, lockWithScreen: true };
+    let settings = { language: 'en', theme: 'system', lockMinutes: 5, clipboardSeconds: 30, lockWithScreen: true, sort: 'name', pinned: [] as string[] };
     const vault = { id: 'demo', name: 'personal.kdbx', kind: 'onedrive', place: 'OneDrive', own: false };
     const commands: Record<string, (a: any) => unknown> = {
-        vaults: () => (location.hash === '#empty' ? [] : [vault]),
+        // #two adds a second vault, which reads the same sample, for trying several open vaults.
+        vaults: () => (location.hash === '#empty' ? [] : location.hash === '#two' ? [vault, { ...vault, id: 'work', name: 'work.kdbx', kind: 'file', place: 'Documents' }] : [vault]),
         vault_read: () => ({ data, rev: String(rev), offline: null, stash: null }),
         vault_rev: () => String(rev),
         vault_write: (a) => {
@@ -38,6 +39,8 @@ export async function mockBackend() {
         cloud_status: () => [{ provider: 'onedrive', configured: true, connected: true }, { provider: 'gdrive', configured: true, connected: false }],
         vault_export: () => true,
         key_file_save: () => true,
+        file_save: () => true,
+        file_pick: () => ({ name: 'scan.pdf', data: btoa('%PDF-1.4 sample') }),
         onedrive_list: () => [{ id: '1', name: 'Documents', folder: true }, { id: '2', name: 'personal.kdbx', folder: false }],
         insets: () => ({ top: 32, right: 0, bottom: 24, left: 0 }),
         copy: (a) => (a.secret ? settings.clipboardSeconds : 0),
