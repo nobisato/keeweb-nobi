@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, type CloudStatus, type Finger, type Provider, type Settings } from '../api';
 import { codeOf, type Session } from '../core/session';
 import { importRows, parseCsv } from '../core/csv';
@@ -38,6 +38,10 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
         await loadFinger();
     };
 
+    // Dialogs of the system can stay open while the vault locks. After one, nothing must touch a locked vault.
+    const live = useRef(true);
+    useEffect(() => () => void (live.current = false), []);
+
     const [hasKeyFile, setHasKeyFile] = useState(p.session.hasKeyFile);
     const keyFile = async () => {
         const on = !hasKeyFile;
@@ -47,6 +51,7 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
             const file = on ? await newKeyFile() : null;
             // The file is saved first: a vault that needs a file nobody kept could never be opened again.
             if (file && !(await api.saveKeyFile(p.name.replace(/\.kdbx$/i, '') + '.keyx', toB64(file)))) return;
+            if (!live.current) return;
             await p.session.setKeyFile(file);
             setHasKeyFile(on);
             p.toast(`${t(on ? 'keyFileAdded' : 'keyFileRemoved')} ${t('keyFileOld')}`);
@@ -62,10 +67,10 @@ export function SettingsPage(p: { value: Settings; session: Session; onChange: (
     const importCsv = async () => {
         try {
             const f = await api.pickFile();
-            if (!f) return;
+            if (!f || !live.current) return;
             const list = importRows(parseCsv(new TextDecoder().decode(fromB64(f.data))));
             if (!list.length) return p.toast(t('csvEmpty'));
-            if (!(await ask(t('askImport', list.length), t('askImportText'), t('import')))) return;
+            if (!(await ask(t('askImport', list.length), t('askImportText'), t('import'))) || !live.current) return;
             importLogins(p.session.db, t('importedGroup', date(new Date())), list);
             await p.session.save();
             p.toast(t('imported', list.length));

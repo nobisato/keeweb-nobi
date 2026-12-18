@@ -213,15 +213,17 @@ export function merge(db: Db, remote: Db): boolean {
     return revived;
 }
 
+/** Entries, their versions and attachments: a file that lost any of them must not replace a good one. */
 const count = (db: Db) => {
     let n = 0;
-    for (const g of db.groups) for (const e of g.allEntries()) n += 1 + e.history.length;
+    for (const g of db.groups) for (const e of g.allEntries()) for (const x of [e, ...e.history]) n += 1 + x.binaries.size;
     return n;
 };
 
 /** Encrypts the vault, then opens the result to prove it is readable before anything is overwritten. */
 export async function serialize(db: Db): Promise<ArrayBuffer> {
-    db.cleanup({ historyRules: true });
+    // Files that were attached in a form and then removed, or never saved, are not kept in the vault.
+    db.cleanup({ historyRules: true, binaries: true });
     try {
         for (;;) {
             derived = new Map();
@@ -525,7 +527,12 @@ export function update(db: Db, e: Entry, values: Partial<Fields>, isNew = false,
         for (const k of [...e.fields.keys()]) if (isExtra(k, inWallet)) e.fields.delete(k);
         for (const x of list!) e.fields.set(x.name, x.secret ? K.ProtectedValue.fromString(x.value) : x.value);
     }
-    if (newFiles) e.binaries = new Map(more.files);
+    if (newFiles) {
+        e.binaries = new Map(more.files);
+        // A save or merge since the file was attached may have cleared it from the store as unused. kdbxweb would then
+        // leave it, and the entry's later attachments, out of the file without a word.
+        for (const a of e.binaries.values()) if ('hash' in a) db.binaries.addWithHash(a);
+    }
     if (newTags) e.tags = tags!;
     if (newColor) e.bgColor = more.color || undefined;
     if (newExpiry) {
@@ -680,11 +687,13 @@ export function generate(o: GenOptions): string {
     // Upper and lower case are on unless turned off.
     const sets = KINDS.filter((k) => o[k] ?? (k === 'upper' || k === 'lower')).map((k) => SETS[k] + (o.similar ? (ALIKE[k] ?? '') : ''));
     if (!sets.length) sets.push(SETS.lower);
+    // Shorter than the number of kinds, no password could have them all and the loop below would never end.
+    const length = Math.max(o.length, sets.length);
     const all = sets.join('');
     // Redraw until every chosen kind appears: unlike fixing positions, this keeps all valid results equally likely.
     for (;;) {
         let r = '';
-        while (r.length < o.length) r += all[randomBelow(all.length)];
+        while (r.length < length) r += all[randomBelow(all.length)];
         if (sets.every((s) => [...r].some((c) => s.includes(c)))) return r;
     }
 }

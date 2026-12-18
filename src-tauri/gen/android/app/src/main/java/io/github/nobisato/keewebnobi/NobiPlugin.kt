@@ -105,7 +105,8 @@ class NobiPlugin(private val first: Activity) : Plugin(first) {
   fun chosen(invoke: Invoke, answer: ActivityResult) {
     val uri = answer.data?.data
     if (answer.resultCode != Activity.RESULT_OK || uri == null) return invoke.resolve(JSObject())
-    val lasting = invoke.command == "create" || invoke.getArgs().optBoolean("lasting")
+    // Android keeps only so many lasting grants and drops the oldest, so only vaults get one.
+    val lasting = invoke.getArgs().optBoolean("lasting")
     background.execute {
       reply(invoke) {
         if (lasting) {
@@ -131,22 +132,24 @@ class NobiPlugin(private val first: Activity) : Plugin(first) {
   @Command
   fun read(invoke: Invoke) {
     val uri = Uri.parse(invoke.getArgs().getString("uri"))
+    val max = invoke.getArgs().optInt("max", MAX_FILE).coerceIn(0, MAX_FILE)
     background.execute {
       reply(invoke) {
-        val data = resolver.openInputStream(uri)?.use(::readAll) ?: throw FileNotFoundException()
+        val data = resolver.openInputStream(uri)?.use { readAll(it, max) } ?: throw FileNotFoundException()
         result("data", Base64.encodeToString(data, Base64.NO_WRAP))
       }
     }
   }
 
-  private fun readAll(from: InputStream): ByteArray {
+  /** Stops as soon as the file is bigger than `max`, so a huge file is never held whole. */
+  private fun readAll(from: InputStream, max: Int): ByteArray {
     val out = ByteArrayOutputStream()
     val part = ByteArray(64 * 1024)
     while (true) {
       val n = from.read(part)
       if (n < 0) return out.toByteArray()
       out.write(part, 0, n)
-      if (out.size() > MAX_FILE) throw IllegalStateException("too-large")
+      if (out.size() > max) throw IllegalStateException("too-large")
     }
   }
 
@@ -211,6 +214,18 @@ class NobiPlugin(private val first: Activity) : Plugin(first) {
       check(partial.renameTo(file)) { "rename failed" }
       null
     }
+  }
+
+  /** Gives back the lasting access to a vault that was removed from the list. */
+  @Command
+  fun release(invoke: Invoke) = reply(invoke) {
+    val uri = Uri.parse(invoke.getArgs().getString("uri"))
+    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    // Only what is held can be given back: a file picked read-only holds read access alone.
+    resolver.persistedUriPermissions.filter { it.uri == uri }.forEach {
+      resolver.releasePersistableUriPermission(uri, (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if (it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0))
+    }
+    null
   }
 
   @Command

@@ -71,10 +71,13 @@ export function importRows(rows: string[][]): Imported[] {
         const extras = names
             .map((n, i) => ({ name: head[i].trim(), value: (r[i] ?? '').trim(), i, n }))
             .filter((x) => !known.has(x.i) && x.value && x.name && !SKIP.test(x.n))
-            .map(({ name, value }) => ({ name, value, secret: false }));
+            .map(({ name, value }) => ({ name, value, secret: SECRET.test(name) }));
         return { values, group: get('group'), extras };
     });
 }
+
+// Columns whose name sounds secret are kept hidden and encrypted in memory, and stay out of search.
+const SECRET = /pass|pin|secret|seed|phrase|mnemonic|key|cvv|cvc|otp|totp|token|answer|recovery/i;
 
 const SKIP = /^(guid|id|uuid|time\w*|created|modified|last\w*|httprealm|formactionorigin|favorite|fav|reprompt|type|fields|password_changed)$/;
 

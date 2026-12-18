@@ -179,14 +179,14 @@ async fn vault_pick(handle: AppHandle, app: State<'_, App>) -> Res<Option<VaultI
 #[tauri::command]
 async fn vault_create(handle: AppHandle, app: State<'_, App>, data: String) -> Res<Option<VaultInfo>> {
     let data = vault_data(&data)?;
-    blocking(move || platform::create_file(&handle, "passwords.kdbx", "kdbx", &data)).await?.map(|f| add_file(&app, f)).transpose()
+    blocking(move || platform::create_file(&handle, "passwords.kdbx", "kdbx", &data, true)).await?.map(|f| add_file(&app, f)).transpose()
 }
 
 /// Saves a copy where the user wants it. Returns false if they changed their mind.
 #[tauri::command]
 async fn vault_export(handle: AppHandle, name: String, data: String) -> Res<bool> {
     let data = vault_data(&data)?;
-    Ok(blocking(move || platform::create_file(&handle, &name, "kdbx", &data)).await?.is_some())
+    Ok(blocking(move || platform::create_file(&handle, &name, "kdbx", &data, false)).await?.is_some())
 }
 
 /// Saves a new key file where the person chooses. The app keeps no copy of it.
@@ -196,7 +196,7 @@ async fn key_file_save(handle: AppHandle, name: String, data: String) -> Res<boo
     if data.len() > KEY_FILE_MAX {
         return Err("file-too-large".into());
     }
-    Ok(blocking(move || platform::create_file(&handle, &name, "keyx", &data)).await?.is_some())
+    Ok(blocking(move || platform::create_file(&handle, &name, "keyx", &data, false)).await?.is_some())
 }
 
 const KEY_FILE_MAX: usize = 1024 * 1024;
@@ -207,7 +207,10 @@ const ATTACHMENT_MAX: usize = 10 * 1024 * 1024;
 #[tauri::command]
 async fn file_save(handle: AppHandle, name: String, data: String) -> Res<bool> {
     let data = STANDARD.decode(data).map_err(text)?;
-    Ok(blocking(move || platform::create_file(&handle, &name, "", &data)).await?.is_some())
+    if data.len() > ATTACHMENT_MAX {
+        return Err("file-too-large".into());
+    }
+    Ok(blocking(move || platform::create_file(&handle, &name, "", &data, false)).await?.is_some())
 }
 
 /// Removes the vault from the list. The vault file itself stays where it is, unless only this app can reach it.
@@ -227,6 +230,9 @@ fn vault_forget(app: State<App>, id: String) -> Res<()> {
         if path.starts_with(app.unsynced()) {
             remove(path);
         }
+        // Android keeps only so many grants; a forgotten vault should not hold one.
+        #[cfg(target_os = "android")]
+        let _ = platform::release(path);
     }
     Ok(())
 }
@@ -496,6 +502,20 @@ fn clear_clipboard(app: &App) {
     app.clipboard.clear(&ours);
 }
 
+#[derive(Serialize)]
+struct Picture {
+    width: usize,
+    height: usize,
+    /// RGBA pixels, base64.
+    data: String,
+}
+
+/// The picture in the clipboard, for a pasted QR code: the Linux web view does not hand pictures to the page.
+#[tauri::command(async)]
+fn clipboard_image(app: State<App>) -> Res<Option<Picture>> {
+    Ok(app.clipboard.image(1600)?.map(|(width, height, data)| Picture { width, height, data: STANDARD.encode(data) }))
+}
+
 /// Copies text. With `secret`, hides it from clipboard history and clears it after the set time.
 #[tauri::command(async)]
 fn copy(handle: AppHandle, app: State<App>, value: String, secret: bool) -> Res<u32> {
@@ -600,7 +620,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             vaults, vault_pick, vault_create, vault_export, vault_forget, vault_read, vault_rev, vault_write, vault_stash,
             vault_set_aside, key_file_pick, key_file_save, file_pick, file_save, argon2, cloud_status, cloud_connect, cloud_cancel, cloud_disconnect, onedrive_list, onedrive_add,
-            copy, settings, settings_save, open_url, busy,
+            copy, clipboard_image, settings, settings_save, open_url, busy,
             #[cfg(target_os = "android")] platform::insets,
             #[cfg(target_os = "android")] platform::bars,
             #[cfg(target_os = "android")] platform::leave,

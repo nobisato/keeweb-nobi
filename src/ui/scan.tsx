@@ -8,6 +8,8 @@ export function Scanner(p: { accept: (text: string) => boolean; onClose: () => v
     const [error, setError] = useState('');
     const accept = useRef(p.accept);
     accept.current = p.accept;
+    const close = useRef(p.onClose);
+    close.current = p.onClose;
     useEffect(() => {
         let stream: MediaStream | null = null;
         let timer = 0;
@@ -20,6 +22,8 @@ export function Scanner(p: { accept: (text: string) => boolean; onClose: () => v
                 v.srcObject = stream;
                 await v.play();
                 const { default: jsQR } = await import('jsqr');
+                // Closed while starting: the cleanup below has already run.
+                if (gone) return;
                 const canvas = document.createElement('canvas');
                 const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
                 timer = window.setInterval(() => {
@@ -33,10 +37,14 @@ export function Scanner(p: { accept: (text: string) => boolean; onClose: () => v
                     if (found && accept.current(found.data)) clearInterval(timer);
                 }, 250);
             } catch {
-                setError(t('noCamera'));
+                if (!gone) setError(t('noCamera'));
             }
         })();
+        // The camera stays off while the app is in the background. Not before it runs: asking for it can hide the page.
+        const hidden = () => document.hidden && stream && close.current();
+        document.addEventListener('visibilitychange', hidden);
         return () => {
+            document.removeEventListener('visibilitychange', hidden);
             gone = true;
             clearInterval(timer);
             stream?.getTracks().forEach((x) => x.stop());

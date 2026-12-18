@@ -1,5 +1,6 @@
 //! What only the Linux app has: file dialogs, the system keyring, its clipboard and its lock screen signals.
 use crate::{files, text, App, Res};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -18,7 +19,7 @@ pub fn pick_vault(handle: &AppHandle) -> Res<Option<(String, PathBuf)>> {
 }
 
 /// Writes a new file where the person chooses. `ext` is "kdbx", "keyx", or empty for any kind.
-pub fn create_file(handle: &AppHandle, name: &str, ext: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
+pub fn create_file(handle: &AppHandle, name: &str, ext: &str, data: &[u8], _lasting: bool) -> Res<Option<(String, PathBuf)>> {
     let mut dialog = handle.dialog().file().set_file_name(name);
     if !ext.is_empty() {
         dialog = dialog.add_filter("KeePass", &[ext]);
@@ -35,10 +36,13 @@ pub fn create_file(handle: &AppHandle, name: &str, ext: &str, data: &[u8]) -> Re
 pub fn pick_file(handle: &AppHandle, max: usize) -> Res<Option<(String, Vec<u8>)>> {
     let Some(p) = handle.dialog().file().blocking_pick_file() else { return Ok(None) };
     let path = p.into_path().map_err(text)?;
-    if std::fs::metadata(&path).map_err(text)?.len() > max as u64 {
+    // Reads at most one byte too many: special files such as pipes report no size, and a file can grow meanwhile.
+    let mut data = Vec::new();
+    std::fs::File::open(&path).and_then(|f| f.take(max as u64 + 1).read_to_end(&mut data)).map_err(text)?;
+    if data.len() > max {
         return Err("file-too-large".into());
     }
-    Ok(Some((name_of(&path), std::fs::read(&path).map_err(text)?)))
+    Ok(Some((name_of(&path), data)))
 }
 
 pub fn read(path: &Path) -> Res<Option<Vec<u8>>> {
@@ -76,6 +80,21 @@ impl Clipboard {
         set.text(value).map_err(text)
     }
 
+    /// The picture in the clipboard as RGBA pixels, shrunk to at most `max` pixels a side. The web view gets none when
+    /// a picture is pasted, so a QR code screenshot is read from here.
+    pub fn image(&self, max: usize) -> Res<Option<(usize, usize, Vec<u8>)>> {
+        let mut slot = self.0.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(arboard::Clipboard::new().map_err(text)?);
+        }
+        let picture = match slot.as_mut().unwrap().get_image() {
+            Ok(p) => p,
+            Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => return Ok(None),
+            Err(e) => return Err(text(e)),
+        };
+        Ok(Some(shrink(picture.width, picture.height, &picture.bytes, max)))
+    }
+
     /// Clears the clipboard if it still holds the text with this revision.
     pub fn clear(&self, ours: &str) {
         if let Some(c) = self.0.lock().unwrap().as_mut() {
@@ -84,6 +103,30 @@ impl Clipboard {
             }
         }
     }
+}
+
+/// Every `step`th pixel, so the larger side is at most `max`. Enough for a QR code, and keeps the answer small.
+fn shrink(w: usize, h: usize, rgba: &[u8], max: usize) -> (usize, usize, Vec<u8>) {
+    let step = w.max(h).div_ceil(max).max(1);
+    let (nw, nh) = (w.div_ceil(step), h.div_ceil(step));
+    let mut out = Vec::with_capacity(nw * nh * 4);
+    for y in (0..h).step_by(step) {
+        for x in (0..w).step_by(step) {
+            let i = (y * w + x) * 4;
+            out.extend_from_slice(rgba.get(i..i + 4).unwrap_or(&[255; 4]));
+        }
+    }
+    (nw, nh, out)
+}
+
+#[cfg(test)]
+#[test]
+fn shrinks_pictures() {
+    let rgba: Vec<u8> = (0..5 * 3).flat_map(|n| [n as u8, 0, 0, 255]).collect();
+    assert_eq!(shrink(5, 3, &rgba, 10), (5, 3, rgba.clone()));
+    let (w, h, small) = shrink(5, 3, &rgba, 2);
+    assert_eq!((w, h), (2, 1));
+    assert_eq!(small, [0, 0, 0, 255, 3, 0, 0, 255]);
 }
 
 fn entry(name: &str) -> Res<keyring::Entry> {

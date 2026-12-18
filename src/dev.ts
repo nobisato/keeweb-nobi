@@ -51,6 +51,7 @@ export async function mockBackend() {
         key_file_save: () => true,
         file_save: () => true,
         file_pick: () => ({ name: 'scan.pdf', data: btoa('%PDF-1.4 sample') }),
+        clipboard_image: () => null,
         onedrive_list: () => [{ id: '1', name: 'Documents', folder: true }, { id: '2', name: 'personal.kdbx', folder: false }],
         insets: () => ({ top: 32, right: 0, bottom: 24, left: 0 }),
         copy: (a) => (a.secret ? settings.clipboardSeconds : 0),

@@ -284,7 +284,10 @@ function Main({ session, info, settings, commit, copy, say, vaults, onSwitch, on
         const key = (e: KeyboardEvent) => {
             if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
             // Copying with Ctrl+C and Ctrl+B, as in KeeWeb, but never instead of copying selected text or a field.
-            const free = item && !editing && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !getSelection()?.toString();
+            // Nor while a dialog is open, where the login behind it is not what the person is looking at.
+            const free =
+                item && !editing && !dialog && !document.querySelector('dialog[open]') &&
+                !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && !getSelection()?.toString();
             const copyField = (name: string, secret: boolean) => () => {
                 const value = V.field(item!.entry, name);
                 if (value) copy(value, secret);

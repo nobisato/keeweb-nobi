@@ -1,3 +1,9 @@
+/** Reads the first QR code in RGBA pixels, or null when there is none. */
+export async function readQrPixels(data: Uint8ClampedArray, width: number, height: number): Promise<string | null> {
+    const { default: jsQR } = await import('jsqr');
+    return jsQR(data, width, height)?.data ?? null;
+}
+
 /** Reads the text of the first QR code in a picture, or null when there is none. */
 export async function readQr(picture: Blob): Promise<string | null> {
     const img = await createImageBitmap(picture);

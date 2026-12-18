@@ -50,8 +50,9 @@ pub fn pick_vault(_: &AppHandle) -> Res<Option<(String, PathBuf)>> {
     Ok(pick(true)?.map(|d| (d.name, d.uri.into())))
 }
 
-pub fn create_file(_: &AppHandle, name: &str, _ext: &str, data: &[u8]) -> Res<Option<(String, PathBuf)>> {
-    let Some(d) = call::<Picked>("create", json!({ "name": name }))?.file else { return Ok(None) };
+/// `lasting` keeps access to the file after the app restarts, as a vault needs.
+pub fn create_file(_: &AppHandle, name: &str, _ext: &str, data: &[u8], lasting: bool) -> Res<Option<(String, PathBuf)>> {
+    let Some(d) = call::<Picked>("create", json!({ "name": name, "lasting": lasting }))?.file else { return Ok(None) };
     let path = PathBuf::from(d.uri);
     // Android lets people choose a file that is already there.
     if read(&path)?.is_some_and(|old| !old.is_empty()) {
@@ -63,11 +64,17 @@ pub fn create_file(_: &AppHandle, name: &str, _ext: &str, data: &[u8]) -> Res<Op
 
 pub fn pick_file(_: &AppHandle, max: usize) -> Res<Option<(String, Vec<u8>)>> {
     let Some(d) = pick(false)? else { return Ok(None) };
-    let data = read(Path::new(&d.uri))?.ok_or("not-found")?;
-    if data.len() > max {
-        return Err("file-too-large".into());
-    }
+    let c: Content = call("read", json!({ "uri": d.uri, "max": max })).map_err(|e| if e == "too-large" { "file-too-large".into() } else { e })?;
+    let data = STANDARD.decode(c.data.ok_or("not-found")?).map_err(text)?;
     Ok(Some((d.name, data)))
+}
+
+/// Gives back the lasting access to a vault's file.
+pub fn release(path: &Path) -> Res<()> {
+    if is_document(path) {
+        call::<()>("release", json!({ "uri": path }))?;
+    }
+    Ok(())
 }
 
 pub fn read(path: &Path) -> Res<Option<Vec<u8>>> {
@@ -129,6 +136,11 @@ pub fn sign_in_over() {
 pub struct Clipboard;
 
 impl Clipboard {
+    /// Android's web view hands pasted pictures to the page itself.
+    pub fn image(&self, _max: usize) -> Res<Option<(usize, usize, Vec<u8>)>> {
+        Ok(None)
+    }
+
     /// Android stops our own timers while another app is in front, so it is also asked to clear this after `seconds`.
     pub fn copy(&self, value: &str, secret: bool, seconds: u32) -> Res<()> {
         call("copy", json!({ "value": value, "secret": secret, "seconds": seconds }))

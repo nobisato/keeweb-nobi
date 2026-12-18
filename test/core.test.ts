@@ -172,6 +172,11 @@ describe('passwords', () => {
         expect(V.generate({ length: 40, digits: false, symbols: false })).toMatch(/^[A-Za-z]{40}$/);
     });
 
+    it('are never shorter than the number of chosen kinds', () => {
+        const p = V.generate({ length: 2, upper: true, lower: true, digits: true, symbols: true, brackets: true });
+        expect(p).toHaveLength(5);
+    });
+
     it('use only the chosen kinds', () => {
         for (let i = 0; i < 100; i++) {
             const p = V.generate({ length: 12, upper: false, lower: true, digits: true, symbols: false, brackets: true });
@@ -630,6 +635,21 @@ describe('extra fields and attachments', () => {
         }
     });
 
+    it('survive a save or merge that ran while the form was open, and leave nothing behind when removed', async () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'a' });
+        const kept = await V.newAttachment(db, new TextEncoder().encode('kept'));
+        const dropped = await V.newAttachment(db, new TextEncoder().encode('dropped'));
+        // A save in the meantime clears both from the store, as neither is used yet.
+        await V.serialize(db);
+        V.update(db, e, {}, false, { files: new Map([['kept.txt', kept]]) });
+        const r = await V.load(await V.serialize(db), cred());
+        const x = V.items(r)[0].entry;
+        expect(new TextDecoder().decode(V.attachmentData(x.binaries.get('kept.txt')!))).toBe('kept');
+        expect(r.binaries.getAll()).toHaveLength(1);
+        expect(dropped).toBeTruthy();
+    });
+
     it('keep an attachment added on another device', async () => {
         const f = await start();
         const a = await Session.open(f, 'v', cred());
@@ -757,11 +777,13 @@ describe('CSV import', () => {
 
     it('adds the logins under a new group', () => {
         const db = make();
-        const rows = importRows(parseCsv('title,username,password,group,PIN\nA,u1,p1,,1234\nB,u2,p2,Bank,\n'));
+        const rows = importRows(parseCsv('title,username,password,group,PIN,Branch\nA,u1,p1,,1234,Hanoi\nB,u2,p2,Bank,,\n'));
         expect(V.importLogins(db, 'Imported', rows)).toBe(2);
         const list = V.items(db);
         expect(list.map((i) => [i.title, i.groupName])).toEqual([['A', 'Imported'], ['B', 'Bank']]);
-        expect(V.extras(list[0].entry)).toEqual([{ name: 'PIN', value: '1234', secret: false }]);
+        // A column whose name sounds secret stays hidden and out of search.
+        expect(V.extras(list[0].entry)).toEqual([{ name: 'PIN', value: '1234', secret: true }, { name: 'Branch', value: 'Hanoi', secret: false }]);
+        expect(list[0].search).not.toContain('1234');
     });
 });
 

@@ -1,6 +1,6 @@
 [package]
 name = "keeweb-nobi"
-version = "0.5.0"
+version = "0.5.1"
 description = "KeePass-compatible password manager with OneDrive and Google Drive sync"
 license = "MIT"
 repository = "https://github.com/nobisato/keeweb-nobi"
@@ -31,7 +31,7 @@ futures-util = "0.3"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3", default-features = false, features = ["wayland-data-control", "image-data"] }
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 rustix = { version = "1", features = ["process"] }

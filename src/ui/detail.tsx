@@ -8,7 +8,7 @@ import { date, dateTime, errorText, t, type Key } from '../i18n';
 import { phone } from '../phone';
 import { ask, Bar, Dialog, Generator, Icon, IconButton, Password, Strength, Tile } from './parts';
 import type { PhraseCheck } from '../core/seed';
-import { readQr } from './qr';
+import { readQr, readQrPixels } from './qr';
 import { Scanner } from './scan';
 
 /** Every attachment makes each save and sync of the vault bigger. The app's file picker has the same limit. */
@@ -468,9 +468,9 @@ function Form({ db, item, isNew, onEdit, onSave, commit, dirty }: DetailProps) {
     const [noQr, setNoQr] = useState(false);
     const [scanning, setScanning] = useState(false);
     const [generating, setGenerating] = useState(false);
-    const qr = async (picture?: Blob) => {
+    const qr = async (picture?: Blob | (() => Promise<string | null>)) => {
         if (!picture) return;
-        const text = await readQr(picture).catch(() => null);
+        const text = await (picture instanceof Blob ? readQr(picture) : picture()).catch(() => null);
         const ok = !!text && /^otpauth:/i.test(text) && !!O.parse(text);
         setNoQr(!ok);
         if (ok) set((d) => ({ ...d, values: { ...d.values, otp: text } }));
@@ -537,7 +537,13 @@ function Form({ db, item, isNew, onEdit, onSave, commit, dirty }: DetailProps) {
                 const dropped = [...(e.dataTransfer?.files ?? [])];
                 if (!dropped.length) return;
                 e.preventDefault();
-                attach(async () => { for (const f of dropped) await addFile(f.name, await f.arrayBuffer()); });
+                attach(async () => {
+                    for (const f of dropped) {
+                        // Checked before reading, so a huge file is never loaded.
+                        if (f.size > MAX_FILE) throw new V.VaultError('file-too-large');
+                        await addFile(f.name, await f.arrayBuffer());
+                    }
+                });
             }}
             onPaste={(e) => {
                 // A pasted screenshot of a QR code fills in the code secret, as in KeeWeb.
@@ -545,6 +551,12 @@ function Form({ db, item, isNew, onEdit, onSave, commit, dirty }: DetailProps) {
                 if (picture) {
                     e.preventDefault();
                     qr(picture);
+                } else if (!phone && !e.clipboardData?.types.length) {
+                    // The Linux web view hands the page an empty paste for a picture: the app reads the clipboard itself.
+                    e.preventDefault();
+                    api.clipboardImage().then((p) => {
+                        if (p) qr(() => readQrPixels(new Uint8ClampedArray(V.fromB64(p.data)), p.width, p.height));
+                    }, () => undefined);
                 }
             }}
         >

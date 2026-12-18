@@ -1,5 +1,16 @@
 # Changes
 
+## 0.5.1 (beta)
+
+- Fixed: on Linux, Ctrl+V with a QR code picture in the clipboard did nothing in the edit form. The app now reads the picture itself, as KeeWeb did.
+- Fixed: an attachment added while the vault synced in the background could be left out of the saved file. Attachments removed from a login before saving are no longer kept in the vault.
+- Fixed: Ctrl+C and Ctrl+B no longer copy the login behind an open dialog.
+- Fixed: importing a CSV file or adding a key file no longer goes on if the vault locks while the system's file dialog is open.
+- The camera scanner stops when the app goes to the background.
+- CSV columns whose names sound secret, such as PIN or recovery phrase, are imported as hidden fields.
+- Files too big to attach or to use as a key file are refused before they are read whole. Special files on Linux, such as pipes, are refused too.
+- On Android, only vault files keep lasting access, and a vault removed from the list gives it back. Android keeps a limited number of these, so saved attachments could crowd out the access to a vault.
+
 ## 0.5.0 (beta)
 
 - Crypto wallets: a new entry can be a wallet with a recovery phrase, a passphrase and any number of keys, each with a coin, label, address and private key. Bitcoin, Ethereum, Dogecoin, Solana, BNB Chain, Tron, Litecoin and TON are offered, and any other coin can be typed in. The phrase is checked against the BIP39 word list, addresses can be shown as QR codes, and everything is kept in plain KeePass fields that other KeePass apps can read.

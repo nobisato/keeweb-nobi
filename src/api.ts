@@ -65,6 +65,8 @@ export const api = {
     saveKeyFile: (name: string, data: string) => invoke<boolean>('key_file_save', { name, data }),
     /** A file to attach, up to 10 MB. */
     pickFile: () => invoke<{ name: string; data: string } | null>('file_pick'),
+    /** The clipboard's picture as RGBA pixels, base64, where the web view does not hand pasted pictures to the page. */
+    clipboardImage: () => invoke<{ width: number; height: number; data: string } | null>('clipboard_image'),
     /** Returns false if no place was chosen. */
     saveFile: (name: string, data: string) => invoke<boolean>('file_save', { name, data }),
     argon2: (a: Record<string, string | number>) => invoke<string>('argon2', a),
