@@ -1,7 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { atRisk, fold, generate, passphrase, strength, type Item } from '../core/vault';
+import { atRisk, fold, generate, KINDS, passphrase, strength, type Item } from '../core/vault';
 import { t } from '../i18n';
 import { useBack } from '../phone';
 
@@ -12,6 +12,7 @@ const paths = {
     grid: 'M4 5.500A1.500 1.500 0 0 1 5.500 4H9v6H4zM15 4h3.500A1.500 1.500 0 0 1 20 5.500V10h-5zM4 15h5v5H5.500A1.500 1.500 0 0 1 4 18.500zM15 15h5v3.500a1.500 1.500 0 0 1-1.500 1.500H15z',
     folder: 'M3.500 7A2 2 0 0 1 5.500 5H9l2 2.500h7.500a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z',
     alert: 'M12 4 2.500 20h19zM12 10v4M12 17v.01',
+    check: 'm5 12 5 5 9-10',
     gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
     lock: 'M7.500 11h9A2.500 2.500 0 0 1 19 13.500V18a2.500 2.500 0 0 1-2.500 2.500h-9A2.500 2.500 0 0 1 5 18v-4.500A2.500 2.500 0 0 1 7.500 11zM8 11V8a4 4 0 0 1 8 0v3',
     copy: 'M11.500 9h6a2.500 2.500 0 0 1 2.500 2.500v6a2.500 2.500 0 0 1-2.500 2.500h-6A2.500 2.500 0 0 1 9 17.500v-6A2.500 2.500 0 0 1 11.500 9zM5 15V6.500A2.500 2.500 0 0 1 7.500 4H15',
@@ -87,16 +88,16 @@ export function WindowButtons() {
     );
 }
 
-export const Switch = (p: { label: string; on: boolean; onChange: (on: boolean) => void }) => (
-    <button type="button" class="tg" role="switch" aria-checked={p.on} aria-label={p.label} onClick={() => p.onChange(!p.on)} />
+export const Switch = (p: { label: string; on: boolean; onChange: (on: boolean) => void; disabled?: boolean }) => (
+    <button type="button" class="tg" role="switch" aria-checked={p.on} aria-label={p.label} disabled={p.disabled} onClick={() => p.onChange(!p.on)} />
 );
 
-export function Tile({ title, color }: { title: string; color?: string }) {
+export function Tile({ title, color, wallet }: { title: string; color?: string; wallet?: boolean }) {
     let h = 0;
     for (const c of title) h = (h * 31 + c.codePointAt(0)!) % 360;
     return (
-        <div class="tile" style={color ? { background: color } : { '--h': h }} aria-hidden="true">
-            {([...title.trim()][0] ?? '?').toUpperCase()}
+        <div class={wallet && !color ? 'tile coin' : 'tile'} style={color ? { background: color } : { '--h': h }} aria-hidden="true">
+            {wallet ? '₿' : ([...title.trim()][0] ?? '?').toUpperCase()}
         </div>
     );
 }
@@ -118,10 +119,16 @@ export function Strength({ value }: { value: string }) {
     );
 }
 
+/** The type a login carries when it is dragged onto a group. */
+export const DRAG = 'application/x-keeweb-nobi-entry';
+
 export function Row({ item, current, pinned, onClick }: { item: Item; current: boolean; pinned?: boolean; onClick: () => void }) {
     return (
-        <button type="button" class="row" aria-current={current} onClick={onClick}>
-            <Tile title={item.title} color={item.color} />
+        <button
+            type="button" class="row" aria-current={current} onClick={onClick} draggable
+            onDragStart={(e) => { e.dataTransfer!.setData(DRAG, item.id); e.dataTransfer!.effectAllowed = 'move'; }}
+        >
+            <Tile title={item.title} color={item.color} wallet={item.wallet} />
             <div>
                 <b>{item.title || t('untitled')}</b>
                 <small>{item.user || t('noUser')}</small>
@@ -202,9 +209,14 @@ function outside(el: HTMLElement, e: MouseEvent) {
 }
 
 let wordList: string[] | null = null;
+// The last choices, kept until the app closes.
+let lastGen = { length: 20, upper: true, lower: true, digits: true, symbols: true, brackets: false, similar: false, words: 0 };
 
-export function Generator(p: { onClose: () => void; onCopy: (password: string) => void }) {
-    const [o, set] = useState({ length: 20, digits: true, symbols: true, words: 0 });
+/** With `onUse`, it fills in a password instead of copying one. */
+export function Generator(p: { onClose: () => void; onCopy?: (password: string) => void; onUse?: (password: string) => void }) {
+    const [o, setO] = useState(lastGen);
+    const set = (v: typeof lastGen) => setO((lastGen = v));
+    const kinds = KINDS.filter((k) => o[k]).length;
     const [round, again] = useState(0);
     const [, loaded] = useState(false);
     useEffect(() => {
@@ -236,17 +248,22 @@ export function Generator(p: { onClose: () => void; onCopy: (password: string) =
                         <input type="range" min={8} max={64} value={o.length} onInput={(e) => set({ ...o, length: +e.currentTarget.value })} />
                         <b>{o.length}</b>
                     </label>
-                    {(['digits', 'symbols'] as const).map((k) => (
+                    {[...KINDS, 'similar' as const].map((k) => (
                         <div class="opt" key={k}>
                             {t(k)}
-                            <Switch label={t(k)} on={o[k]} onChange={(on) => set({ ...o, [k]: on })} />
+                            {/* At least one kind of character stays on. */}
+                            <Switch label={t(k)} on={o[k]} disabled={k !== 'similar' && o[k] && kinds === 1} onChange={(on) => set({ ...o, [k]: on })} />
                         </div>
                     ))}
                 </>
             )}
             <div class="btns">
                 <button type="button" class="sec" onClick={() => again(round + 1)}>{t('regenerate')}</button>
-                <button type="button" class="pri" onClick={() => p.onCopy(value)}>{t('copyPassword')}</button>
+                {p.onUse ? (
+                    <button type="button" class="pri" disabled={!value} onClick={() => p.onUse!(value)}>{t('useGenerated')}</button>
+                ) : (
+                    <button type="button" class="pri" onClick={() => p.onCopy?.(value)}>{t('copyPassword')}</button>
+                )}
             </div>
         </Dialog>
     );

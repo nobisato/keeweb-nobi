@@ -4,6 +4,7 @@ import * as K from 'kdbxweb';
 import * as V from '../src/core/vault';
 import { base32, code, ofEntry, parse } from '../src/core/otp';
 import { importRows, parseCsv } from '../src/core/csv';
+import { checkPhrase } from '../src/core/seed';
 import { Session, type Backend } from '../src/core/session';
 
 const useArgon2 = () =>
@@ -169,6 +170,19 @@ describe('passwords', () => {
             expect(p).not.toMatch(/[IlO01]/);
         }
         expect(V.generate({ length: 40, digits: false, symbols: false })).toMatch(/^[A-Za-z]{40}$/);
+    });
+
+    it('use only the chosen kinds', () => {
+        for (let i = 0; i < 100; i++) {
+            const p = V.generate({ length: 12, upper: false, lower: true, digits: true, symbols: false, brackets: true });
+            expect(p).toMatch(/^[a-z2-9()[\]{}<>]{12}$/);
+            expect(p).toMatch(/[a-z]/);
+            expect(p).toMatch(/\d/);
+            expect(p).toMatch(/[()[\]{}<>]/);
+        }
+        expect(V.generate({ length: 30, upper: false, lower: false, digits: true, symbols: false })).toMatch(/^[2-9]{30}$/);
+        const alike = V.generate({ length: 4000, upper: true, lower: true, digits: true, symbols: false, similar: true });
+        for (const c of 'IOl01') expect(alike).toContain(c);
     });
 
     it('are drawn evenly', () => {
@@ -626,6 +640,62 @@ describe('extra fields and attachments', () => {
         await a.save();
         const r = V.items(await V.load(V.fromB64(f.data), cred())).find((i) => i.title === 'from b')!.entry;
         expect(new TextDecoder().decode(V.attachmentData(r.binaries.get('note.txt')!))).toBe('hello');
+    });
+});
+
+describe('crypto wallets', () => {
+    const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    const w = (keys: V.WalletKey[]): V.Wallet => ({ app: ' Ledger ', phrase: `  ${phrase.replace(/ /g, '  ')} `, passphrase: 'p25', keys });
+    const btc = { coin: 'BTC', label: 'SegWit', address: 'bc1qxy2', key: 'Kx-secret' };
+    const sui = { coin: 'SUI', label: '', address: '0x02a2', key: '' };
+
+    it('keep their phrase, passphrase and keys in KeePass fields', async () => {
+        const db = make();
+        V.add(db, undefined, { Title: 'Cold' }, { wallet: w([btc, sui, { coin: 'ETH', label: ' ', address: '', key: '' }]), extras: [{ name: 'PIN', value: '1', secret: true }] });
+        const r = V.items(await V.load(await V.serialize(db), cred()))[0];
+        expect(r.wallet).toBe(true);
+        expect(V.wallet(r.entry)).toEqual({ app: 'Ledger', phrase, passphrase: 'p25', keys: [btc, sui] });
+        expect(r.entry.fields.get('Recovery phrase')).toBeInstanceOf(K.ProtectedValue);
+        expect(r.entry.fields.get('Key 1 private key')).toBeInstanceOf(K.ProtectedValue);
+        expect(r.entry.fields.get('Key 2 address')).toBe('0x02a2');
+        // The wallet's own fields are not extra fields, and its coins stand in for the user name.
+        expect(V.extras(r.entry)).toEqual([{ name: 'PIN', value: '1', secret: true }]);
+        expect(r.user).toBe('BTC · SUI');
+        expect(r.search).toContain('bc1qxy2');
+        expect(r.search).toContain('bitcoin');
+        expect(r.search).not.toContain('abandon');
+        expect(r.search).not.toContain('kx-secret');
+        expect(V.ownCoins(db)).toEqual(['SUI']);
+    });
+
+    it('change keys with the old version kept, and leave extra fields alone', () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'Cold' }, { wallet: w([btc, sui]) });
+        expect(V.update(db, e, {}, false, { wallet: V.wallet(e) })).toBe(false);
+        expect(V.update(db, e, {}, false, { wallet: { ...V.wallet(e), keys: [sui] } })).toBe(true);
+        expect(V.wallet(e).keys).toEqual([sui]);
+        expect(e.fields.has('Key 2 coin')).toBe(false);
+        expect(V.wallet(e.history[0]).keys).toHaveLength(2);
+        V.update(db, e, {}, false, { extras: [{ name: 'Note', value: 'x', secret: false }] });
+        expect(V.wallet(e).keys).toEqual([sui]);
+        expect(() => V.update(db, e, {}, false, { extras: [{ name: 'Key 1 coin', value: 'x', secret: false }] })).toThrow('field-name');
+    });
+
+    it('are told apart from logins that have a field of the same name', () => {
+        const db = make();
+        const e = V.add(db, undefined, { Title: 'Mail', UserName: 'me', Password: 'pw' }, { extras: [{ name: 'Recovery phrase', value: 'x y', secret: true }] });
+        expect(V.isWallet(e)).toBe(false);
+        expect(V.extras(e).map((x) => x.name)).toEqual(['Recovery phrase']);
+    });
+});
+
+describe('recovery phrases', () => {
+    it('are checked against the BIP39 list', () => {
+        expect(checkPhrase('  ')).toBeNull();
+        expect(checkPhrase('Abandon '.repeat(11) + ' about')).toEqual({ kind: 'ok', count: 12, bad: [] });
+        expect(checkPhrase('abandon '.repeat(12))).toMatchObject({ kind: 'checksum', count: 12 });
+        expect(checkPhrase('abandon '.repeat(13))).toMatchObject({ kind: 'count', count: 13 });
+        expect(checkPhrase('abandon abandonn zoo bitcoinx')).toEqual({ kind: 'words', count: 4, bad: [2, 4] });
     });
 });
 

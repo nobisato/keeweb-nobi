@@ -21,6 +21,16 @@ export async function mockBackend() {
     add(work, 'Staging server', 'deploy', 'ssh.example.net', '7Yd%kWm3*Lp9sQe!', { Notes: 'Port\t2222\nUser\tdeploy' });
     add(personal, 'Home Wi-Fi', 'Rivera-5G', '', 'maple-kettle-orbit-88');
     add(shopping, 'Page & Co. <Books>', 'alex.rivera@example.com', 'books.example', 'bN2x!8fRw0@uGh5t');
+    // The well-known BIP39 test phrase, never a real wallet's.
+    V.add(db, finance, { Title: 'Cold wallet', Notes: 'Paper copy in the safe.' }, {
+        wallet: {
+            app: 'Ledger Nano X', passphrase: '', phrase: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+            keys: [
+                { coin: 'BTC', label: 'Native SegWit', address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', key: '' },
+                { coin: 'DOGE', label: 'Main', address: 'DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L', key: 'QSample-not-a-real-key' }
+            ]
+        }
+    });
 
     let data = V.toB64(await V.serialize(db));
     let rev = 1;

@@ -104,6 +104,7 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 .side > button.d1 { padding-left: 24px; } .side > button.d2 { padding-left: 40px; } .side > button.d3 { padding-left: 56px; }
 .side > button[aria-current='true'] { background: var(--press); }
 .side > button[aria-current='true'] b { font-weight: 600; }
+.side > button.drop { background: color-mix(in srgb, var(--ac) 22%, transparent); outline: 2px solid var(--ac); outline-offset: -2px; }
 .side > button.another { color: var(--soft); margin-bottom: 10px; } .side > button.another > svg { color: var(--soft); }
 .menu small { margin-left: auto; font-size: 12px; opacity: .75; }
 .gap { flex: 1; min-height: 12px; }
@@ -162,6 +163,27 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 .hd { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
 .hd .tile { width: 58px; height: 58px; border-radius: 18px; font-size: 27px; }
 .hd > div:not(.tile) { flex: 1; }
+/* Crypto wallets */
+.tile.coin { background: linear-gradient(135deg, #f7931a, #e2761b); }
+.words { list-style: none; margin: 0; padding: 0 14px 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.words li { display: flex; gap: 6px; align-items: baseline; padding: 7px 9px; border-radius: 9px; background: var(--fill); min-width: 0; overflow-wrap: anywhere; }
+.words span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.words small { color: var(--soft); min-width: 16px; text-align: right; font-size: 11px; }
+.card p.warn, .card p.good { display: flex; gap: 8px; align-items: center; margin: 0; padding: 0 14px 12px; font-size: 12.5px; line-height: 1.35; color: light-dark(#b4541a, #f0a060); }
+.card p.good { color: light-dark(#1f8f43, #5fd38a); }
+.card p.warn .i, .card p.good .i { width: 16px; height: 16px; flex: none; }
+h3.sub { display: flex; align-items: center; margin: 18px 4px 8px; font-size: 13px; font-weight: 600; }
+h3.sub span { margin-left: auto; font-weight: 400; color: var(--soft); }
+.key + .key { border-top: 6px solid var(--fill); }
+.kh { display: flex; align-items: center; gap: 8px; padding: 10px 10px 2px 14px; min-height: 30px; }
+.kh b { flex: 1; font-weight: 600; }
+.chip { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 20px; color: #fff; background: var(--c); flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kh select { flex: 0 1 auto; min-width: 0; }
+.kh input.other { flex: 1; min-width: 60px; border: 1px solid var(--ac); border-radius: 8px; padding: 5px 8px; height: auto; background: none; outline: 0; }
+.kh .ib:last-child { margin-left: auto; }
+.mono.addr { overflow-wrap: anywhere; font-size: 12.5px; }
+.qr-dlg svg.qr { display: block; width: min(260px, 70vw); margin: 8px auto 12px; border-radius: 8px; }
+.qr-dlg p.addr { text-align: center; margin: 0 0 14px; }
 .hd h2 { overflow-wrap: anywhere; user-select: text; }
 .card { background: var(--card); box-shadow: var(--lift); border-radius: 18px; margin-bottom: 16px; }
 .f { display: flex; align-items: center; gap: 2px; padding: 6px 7px 6px 14px; min-height: 44px; }
@@ -207,6 +229,7 @@ select option { background: light-dark(#fff, #29324a); color: var(--ink); }
 .tg { width: 50px; height: 26px; border-radius: 13px; background: light-dark(#7f8494, #6f778c); position: relative; flex: none; }
 .tg::after { content: ''; position: absolute; inset: 2px auto 2px 2px; width: 29px; border-radius: 11px; background: #fff; box-shadow: 0 1px 4px #0004; transition: transform .22s cubic-bezier(.3, 1.4, .5, 1); }
 .tg[aria-checked='true'] { background: var(--ac); } .tg[aria-checked='true']::after { transform: translateX(17px); }
+.tg:disabled { opacity: .5; cursor: not-allowed; }
 
 /* Lock screen: a picture, a clock and one account, as on a locked Mac */
 .lock { --clear: inset 1px 1px 0 #ffffff8c, inset -1px -1px 0 #ffffff4d, 0 6px 22px #0000002e; position: relative; height: 100%; display: flex; flex-direction: column; background: #22304a; color: #fff; text-shadow: 0 1px 10px #0005; overflow: hidden; }

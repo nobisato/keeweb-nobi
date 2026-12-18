@@ -7,7 +7,7 @@ import { errorText, setLanguage, t, time } from '../i18n';
 import { phone, useBack } from '../phone';
 import { Detail, type Draft } from './detail';
 import { GroupDialog } from './group';
-import { ask, Bar, Generator, Icon, IconButton, Questions, QuickFind, Row, stopAsking, WindowButtons, type IconName } from './parts';
+import { ask, Bar, DRAG, Generator, Icon, IconButton, Questions, QuickFind, Row, stopAsking, WindowButtons, type IconName } from './parts';
 import { SettingsPage } from './settings';
 import { Unlock } from './unlock';
 
@@ -256,6 +256,15 @@ function Main({ session, info, settings, commit, copy, say, vaults, onSwitch, on
         session.save().then(() => done && session.status === 'saved' && say(done));
     };
 
+    // A login dragged from the list onto a group in the sidebar.
+    const [dropOn, setDropOn] = useState<string | null>(null);
+    const dropInto = (id: string, g: { id: string; name: string }) => {
+        const i = all.find((x) => x.id === id);
+        if (!i || i.groupId === g.id) return;
+        if (editing && selected === id) return say(t('saveFirst'));
+        change(() => V.moveTo(db, i.entry, g.id), t('movedTo', g.name));
+    };
+
     const saveDraft = ({ values, groupId, ...more }: Draft) => {
         setEditing(false);
         change(() => {
@@ -375,7 +384,13 @@ function Main({ session, info, settings, commit, copy, say, vaults, onSwitch, on
                 </div>
                 <h3>{t('groups')}<IconButton n="plus" label={t('newGroup')} onClick={() => setDialog('newGroup')} /></h3>
                 {groups.map((g) => (
-                    <button type="button" key={g.id} class={g.depth ? `d${Math.min(g.depth, 3)}` : ''} aria-current={page === 'vault' && filter === g.id} onClick={() => go(g.id)}>
+                    <button
+                        type="button" key={g.id} class={(g.depth ? `d${Math.min(g.depth, 3)}` : '') + (dropOn === g.id ? ' drop' : '')}
+                        aria-current={page === 'vault' && filter === g.id} onClick={() => go(g.id)}
+                        onDragOver={(e) => { if (e.dataTransfer?.types.includes(DRAG)) { e.preventDefault(); setDropOn(g.id); } }}
+                        onDragLeave={() => setDropOn(null)}
+                        onDrop={(e) => { e.preventDefault(); setDropOn(null); dropInto(e.dataTransfer!.getData(DRAG), g); }}
+                    >
                         <Icon n="folder" /><b>{g.name}</b><span>{count(g.id) || ''}</span>
                     </button>
                 ))}
@@ -490,5 +505,5 @@ function blankItem(db: V.Db, filter: string): V.Item {
     const groupId = (['all', 'weak', 'bin'].includes(filter) || filter.startsWith('tag:') ? undefined : db.getGroup(filter)?.uuid.id) ?? db.getDefaultGroup().uuid.id;
     const tags = filter.startsWith('tag:') ? [filter.slice(4)] : [];
     entry.tags = tags;
-    return { id: NEW, title: '', user: '', url: '', groupId, groupName: '', deleted: false, weak: false, reused: false, expired: false, tags, created: 0, modified: 0, search: '', entry };
+    return { id: NEW, title: '', user: '', url: '', groupId, groupName: '', deleted: false, weak: false, reused: false, expired: false, wallet: false, tags, created: 0, modified: 0, search: '', entry };
 }

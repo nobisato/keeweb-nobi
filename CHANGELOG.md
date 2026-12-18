@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.0 (beta)
+
+- Crypto wallets: a new entry can be a wallet with a recovery phrase, a passphrase and any number of keys, each with a coin, label, address and private key. Bitcoin, Ethereum, Dogecoin, Solana, BNB Chain, Tron, Litecoin and TON are offered, and any other coin can be typed in. The phrase is checked against the BIP39 word list, addresses can be shown as QR codes, and everything is kept in plain KeePass fields that other KeePass apps can read.
+- The password generator can use or leave out upper case, lower case, numbers, symbols, brackets and look-alike characters, as in KeeWeb, and remembers the choice until the app closes.
+- The generate button in the edit form opens the generator, so its options can be set before the password is filled in.
+- Logins can be dragged from the list onto a group in the sidebar to move them.
+- Escape in a dialog over the edit form, such as the camera scanner, no longer closes the form.
+
 ## 0.4.0 (beta)
 
 - Attachments can be saved to the device, added (up to 10 MB each) and removed.

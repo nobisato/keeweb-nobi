@@ -30,7 +30,7 @@ for i in sorted(seen - {meta['resolve']['root']}, key=lambda i: packages[i]['nam
     add(f"{p['name']} {p['version']}", pathlib.Path(p['manifest_path']).parent, p['license'] or 'see text')
 
 # xmldom is replaced by the web view's own parser and does not ship.
-for name in ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', '@tauri-apps/api', 'kdbxweb', 'fflate', 'jsqr', 'preact']:
+for name in ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', '@tauri-apps/api', 'kdbxweb', 'fflate', 'jsqr', 'preact', '@scure/bip39', '@noble/hashes', 'uqr']:
     folder = root / 'node_modules' / name
     p = json.loads((folder / 'package.json').read_text())
     add(f"{name} {p['version']}", folder, p['license'])
@@ -67,4 +67,4 @@ line = '=' * 80
 out = ['KeeWeb Nobi contains the following software, under these licences.']
 out += [f"{line}\n{chr(10).join(names)}\n{line}\n\n{text}" for text, names in found.items()]
 (root / 'THIRD-PARTY-LICENSES.txt').write_text('\n\n'.join(out) + '\n')
-print(len(seen) + 7 + len(java), 'packages,', sum(t.startswith('No licence file') for t in found), 'kinds without a licence file')
+print(len(seen) + 10 + len(java), 'packages,', sum(t.startswith('No licence file') for t in found), 'kinds without a licence file')

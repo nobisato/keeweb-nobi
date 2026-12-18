@@ -282,6 +282,8 @@ export interface Item {
     tags: string[];
     /** One of COLORS, if the login has one. */
     color?: string;
+    /** A crypto wallet rather than a login. Its coins stand in for the user name. */
+    wallet: boolean;
     created: number;
     modified: number;
     search: string;
@@ -303,11 +305,15 @@ export function items(db: Db, now = Date.now()): Item[] {
     const walk = (g: K.KdbxGroup, deleted: boolean) => {
         deleted ||= g.uuid.id === bin;
         for (const e of g.entries) {
-            const [title, user, url, notes] = ['Title', 'UserName', 'URL', 'Notes'].map((f) => field(e, f));
+            const [title, login, url, notes] = ['Title', 'UserName', 'URL', 'Notes'].map((f) => field(e, f));
             const password = field(e, 'Password');
+            const w = isWallet(e) ? wallet(e) : null;
+            const user = w ? [...new Set(w.keys.map((k) => k.coin))].join(' · ') : login;
+            // A wallet's addresses can be found by typing, but never its phrase or keys.
+            const coins = w ? [w.app, ...w.keys.flatMap((k) => [k.coin, coinName(k.coin), k.label, k.address])] : [];
             if (!deleted && password) uses.set(password, (uses.get(password) ?? 0) + 1);
             // Hidden extra fields are left out, as hidden values should not turn up by typing.
-            const open = extras(e).filter((x) => !x.secret).flatMap((x) => [x.name, x.value]);
+            const open = [...extras(e).filter((x) => !x.secret).flatMap((x) => [x.name, x.value]), ...coins];
             out.push({
                 id: e.uuid.id,
                 title,
@@ -321,6 +327,7 @@ export function items(db: Db, now = Date.now()): Item[] {
                 expired: !deleted && !!e.times.expires && !!e.times.expiryTime && e.times.expiryTime.getTime() <= now,
                 tags: e.tags.slice(),
                 color: COLORS.includes(e.bgColor?.toLowerCase() ?? '') ? e.bgColor!.toLowerCase() : undefined,
+                wallet: !!w,
                 created: e.times.creationTime?.getTime() ?? 0,
                 modified: e.times.lastModTime?.getTime() ?? 0,
                 search: fold([title, user, url, notes, ...e.tags, ...open].join('\n')),
@@ -355,8 +362,82 @@ const protect: Record<string, 'title' | 'userName' | 'password' | 'url' | 'notes
 
 const KNOWN = new Set(['Title', 'UserName', 'Password', 'URL', 'Notes', 'otp', 'TOTP Seed', 'TOTP Settings']);
 
-/** Whether a field is one of the login's own extra fields, such as a PIN, rather than one the app knows. */
-export const isExtra = (name: string) => !KNOWN.has(name) && !name.startsWith('TimeOtp-');
+/**
+ * Whether a field is one of the login's own extra fields, such as a PIN, rather than one the app knows. In a wallet, the
+ * wallet's own fields are not extra fields.
+ */
+export const isExtra = (name: string, inWallet = false) => !KNOWN.has(name) && !name.startsWith('TimeOtp-') && !(inWallet && isWalletField(name));
+
+// A crypto wallet keeps everything in plain KeePass fields, so that other KeePass apps can still show and change it.
+const PHRASE = 'Recovery phrase';
+const APP = 'Wallet app';
+const PASS = 'Wallet passphrase';
+const KEY_FIELD = /^Key (\d+) (coin|label|address|private key)$/;
+const isWalletField = (name: string) => name === PHRASE || name === APP || name === PASS || KEY_FIELD.test(name);
+
+export interface WalletKey {
+    /** A short name such as BTC, or any name the user typed. */
+    coin: string;
+    label: string;
+    address: string;
+    /** The private key. */
+    key: string;
+}
+
+export interface Wallet {
+    app: string;
+    phrase: string;
+    /** The optional BIP39 passphrase, also called the 25th word. */
+    passphrase: string;
+    keys: WalletKey[];
+}
+
+/** Coins offered in the wallet form: short name, full name, colour. */
+export const COINS: [string, string, string][] = [
+    ['BTC', 'Bitcoin', '#f7931a'],
+    ['ETH', 'Ethereum', '#627eea'],
+    ['DOGE', 'Dogecoin', '#c2a633'],
+    ['SOL', 'Solana', '#14b88a'],
+    ['BNB', 'BNB Chain', '#d9a40b'],
+    ['TRX', 'Tron', '#eb0029'],
+    ['LTC', 'Litecoin', '#345d9d'],
+    ['TON', 'TON', '#0098ea']
+];
+export const coinName = (coin: string) => COINS.find(([c]) => c === coin)?.[1] ?? coin;
+export const coinColor = (coin: string) => COINS.find(([c]) => c === coin)?.[2] ?? '#7a7f8c';
+
+/** A wallet has a recovery phrase field and no user name or password, so a login that only has such an extra field stays a login. */
+export const isWallet = (e: Entry) => e.fields.has(PHRASE) && !field(e, 'UserName') && !field(e, 'Password');
+
+export function wallet(e: Entry): Wallet {
+    const keys = new Map<number, WalletKey>();
+    const part = { coin: 'coin', label: 'label', address: 'address', 'private key': 'key' } as const;
+    for (const [k, v] of e.fields) {
+        const m = KEY_FIELD.exec(k);
+        if (!m) continue;
+        const x = keys.get(+m[1]) ?? { coin: '', label: '', address: '', key: '' };
+        x[part[m[2] as keyof typeof part]] = text(v);
+        keys.set(+m[1], x);
+    }
+    return { app: field(e, APP), phrase: field(e, PHRASE), passphrase: field(e, PASS), keys: [...keys].sort((a, b) => a[0] - b[0]).map(([, x]) => x) };
+}
+
+/** Trimmed, with the phrase's words one space apart and without keys that have nothing but a coin. */
+const cleanWallet = (w: Wallet): Wallet => ({
+    app: w.app.trim(),
+    phrase: w.phrase.trim().split(/\s+/).join(' '),
+    passphrase: w.passphrase,
+    keys: w.keys
+        .map((k) => ({ coin: k.coin.trim() || 'BTC', label: k.label.trim(), address: k.address.trim(), key: k.key.trim() }))
+        .filter((k) => k.label || k.address || k.key)
+});
+
+/** Coins the vault's wallets use that are not in COINS, so that a coin typed once is offered again. */
+export function ownCoins(db: Db): string[] {
+    const out = new Set<string>();
+    for (const g of db.groups) for (const e of g.allEntries()) if (isWallet(e)) for (const k of wallet(e).keys) if (!COINS.some(([c]) => c === k.coin)) out.add(k.coin);
+    return [...out].sort();
+}
 
 export interface Extra {
     name: string;
@@ -366,11 +447,11 @@ export interface Extra {
 }
 
 export const extras = (e: Entry): Extra[] =>
-    [...e.fields].filter(([k]) => isExtra(k)).map(([name, v]) => ({ name, value: text(v), secret: typeof v !== 'string' }));
+    [...e.fields].filter(([k]) => isExtra(k, isWallet(e))).map(([name, v]) => ({ name, value: text(v), secret: typeof v !== 'string' }));
 
 /** Names must be filled in, differ from each other and from the fields the app knows. */
-export const badExtras = (list: Extra[]) =>
-    list.some((x, i) => !x.name.trim() || !isExtra(x.name.trim()) || list.findIndex((y) => y.name.trim() === x.name.trim()) !== i);
+export const badExtras = (list: Extra[], inWallet = false) =>
+    list.some((x, i) => !x.name.trim() || !isExtra(x.name.trim(), inWallet) || list.findIndex((y) => y.name.trim() === x.name.trim()) !== i);
 
 export type Attachment = Entry['binaries'] extends Map<string, infer V> ? V : never;
 
@@ -395,6 +476,8 @@ export interface More {
     color?: string;
     /** null for never. */
     expires?: Date | null;
+    /** Makes the entry a crypto wallet, or changes it. */
+    wallet?: Wallet;
 }
 
 /** Tags as KeePass keeps them: trimmed, without empty or repeated ones. */
@@ -405,15 +488,18 @@ const expiryOf = (e: Entry) => (e.times.expires && e.times.expiryTime ? e.times.
 /** Writes changed fields, keeping the old version in the entry's history. Returns false if nothing changed. */
 export function update(db: Db, e: Entry, values: Partial<Fields>, isNew = false, more: More = {}): boolean {
     const changed = Object.entries(values).filter(([k, v]) => field(e, k) !== v);
+    const w = more.wallet && cleanWallet(more.wallet);
+    const inWallet = !!w || isWallet(e);
     const list = more.extras?.map((x) => ({ ...x, name: x.name.trim() }));
-    if (list && badExtras(list)) throw new VaultError('field-name');
+    if (list && badExtras(list, inWallet)) throw new VaultError('field-name');
+    const newWallet = !!w && JSON.stringify(w) !== JSON.stringify(isWallet(e) ? wallet(e) : null);
     const newExtras = !!list && JSON.stringify(list) !== JSON.stringify(extras(e));
     const newFiles = !!more.files && !sameFiles(more.files, e.binaries);
     const tags = more.tags && cleanTags(more.tags);
     const newTags = !!tags && tags.join('\n') !== e.tags.join('\n');
     const newColor = more.color !== undefined && more.color !== (e.bgColor ?? '');
     const newExpiry = more.expires !== undefined && (more.expires?.getTime() ?? null) !== expiryOf(e);
-    if (!changed.length && !newExtras && !newFiles && !newTags && !newColor && !newExpiry) return false;
+    if (!changed.length && !newExtras && !newFiles && !newTags && !newColor && !newExpiry && !newWallet) return false;
     if (!isNew) e.pushHistory();
     for (const [k, v] of changed) {
         const secret =
@@ -421,8 +507,22 @@ export function update(db: Db, e: Entry, values: Partial<Fields>, isNew = false,
         if (k === 'otp' && !v) e.fields.delete(k);
         else e.fields.set(k, secret ? K.ProtectedValue.fromString(v) : v);
     }
+    if (newWallet) {
+        for (const k of [...e.fields.keys()]) if (isWalletField(k)) e.fields.delete(k);
+        const secret = (v: string) => K.ProtectedValue.fromString(v);
+        e.fields.set(PHRASE, secret(w!.phrase));
+        if (w!.app) e.fields.set(APP, w!.app);
+        if (w!.passphrase) e.fields.set(PASS, secret(w!.passphrase));
+        w!.keys.forEach((k, i) => {
+            const n = `Key ${i + 1}`;
+            e.fields.set(`${n} coin`, k.coin);
+            if (k.label) e.fields.set(`${n} label`, k.label);
+            if (k.address) e.fields.set(`${n} address`, k.address);
+            if (k.key) e.fields.set(`${n} private key`, secret(k.key));
+        });
+    }
     if (newExtras) {
-        for (const k of [...e.fields.keys()]) if (isExtra(k)) e.fields.delete(k);
+        for (const k of [...e.fields.keys()]) if (isExtra(k, inWallet)) e.fields.delete(k);
         for (const x of list!) e.fields.set(x.name, x.secret ? K.ProtectedValue.fromString(x.value) : x.value);
     }
     if (newFiles) e.binaries = new Map(more.files);
@@ -550,12 +650,18 @@ export function trashGroup(db: Db, id: string) {
 
 export interface GenOptions {
     length: number;
+    upper?: boolean;
+    lower?: boolean;
     digits: boolean;
     symbols: boolean;
+    brackets?: boolean;
+    /** Also use the look-alikes I, O, l, 0 and 1. */
+    similar?: boolean;
 }
 
-// Without the look-alikes I, l, O, 0 and 1.
-const SETS = { letters: 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', digits: '23456789', symbols: '!@#$%^&*-_=+?' };
+export const KINDS = ['upper', 'lower', 'digits', 'symbols', 'brackets'] as const;
+const SETS = { upper: 'ABCDEFGHJKLMNPQRSTUVWXYZ', lower: 'abcdefghijkmnopqrstuvwxyz', digits: '23456789', symbols: '!@#$%^&*-_=+?', brackets: '()[]{}<>' };
+const ALIKE: Partial<Record<(typeof KINDS)[number], string>> = { upper: 'IO', lower: 'l', digits: '01' };
 
 function randomBelow(n: number): number {
     const b = new Uint32Array(1);
@@ -571,7 +677,9 @@ export function passphrase(count: number, list: string[]): string {
 }
 
 export function generate(o: GenOptions): string {
-    const sets = [SETS.letters, o.digits && SETS.digits, o.symbols && SETS.symbols].filter((s) => !!s) as string[];
+    // Upper and lower case are on unless turned off.
+    const sets = KINDS.filter((k) => o[k] ?? (k === 'upper' || k === 'lower')).map((k) => SETS[k] + (o.similar ? (ALIKE[k] ?? '') : ''));
+    if (!sets.length) sets.push(SETS.lower);
     const all = sets.join('');
     // Redraw until every chosen kind appears: unlike fixing positions, this keeps all valid results equally likely.
     for (;;) {
